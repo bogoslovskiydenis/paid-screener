@@ -28,7 +28,11 @@ from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-logger = logging.getLogger(__name__)
+try:
+    from ..utils.logger import setup_logger
+    logger = setup_logger(__name__)
+except ImportError:
+    logger = logging.getLogger(__name__)
 
 PAPER_TRADES_PATH = Path("data/paper_trades.json")
 

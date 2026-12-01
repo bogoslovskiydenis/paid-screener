@@ -172,6 +172,132 @@ def check_hit(
     return None, None
 
 
+# ---------------------------------------------------------------------------
+# Исходы сигналов накопления (feedback loop для AccumulationDetector)
+# ---------------------------------------------------------------------------
+
+ACCUMULATION_EXPIRY_DAYS = 30
+
+
+def resolve_accumulation_outcome(
+    pending: Dict[str, Any],
+    df: pd.DataFrame,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Исход сигнала накопления по ЗАКРЫТЫМ дневным свечам.
+
+    UP — закрытие выше zone_high (обещанный «памп» начался),
+    DOWN — закрытие ниже zone_low (накопление оказалось распределением),
+    EXPIRED — 30 дней без пробоя. None — ждём дальше.
+    Возвращает kwargs для Database.update_accumulation_signal.
+    """
+    now = now or datetime.utcnow()
+    detected_at = pending["detected_at"]
+    zone_low = float(pending["zone_low"])
+    zone_high = float(pending["zone_high"])
+
+    max_high = float(pending.get("max_high") or pending["price"])
+    min_low = float(pending.get("min_low") or pending["price"])
+    status: Optional[str] = None
+    resolution_price: Optional[float] = None
+    last_close: Optional[float] = None
+
+    for _, candle in df.iterrows():
+        ts = candle.get("timestamp")
+        ts_dt = ts.to_pydatetime() if hasattr(ts, "to_pydatetime") else ts
+        if ts_dt is None:
+            continue
+        close_time = ts_dt + timedelta(seconds=86400)
+        # считаем только свечи, закрывшиеся ПОСЛЕ сигнала и уже закрытые сейчас
+        if close_time <= detected_at or close_time > now:
+            continue
+        close = float(candle["close"])
+        last_close = close
+        if ts_dt < detected_at:
+            # свеча дня сигнала: её high/low частично случились до сигнала
+            high = low = close
+        else:
+            high = float(candle["high"])
+            low = float(candle["low"])
+        max_high = max(max_high, high)
+        min_low = min(min_low, low)
+        if close > zone_high:
+            status, resolution_price = "UP", close
+            break
+        if close < zone_low:
+            status, resolution_price = "DOWN", close
+            break
+
+    if status is None and now - detected_at > timedelta(days=ACCUMULATION_EXPIRY_DAYS):
+        status, resolution_price = "EXPIRED", last_close
+
+    return {
+        "max_high": max_high,
+        "min_low": min_low,
+        "status": status,
+        "resolution_price": resolution_price,
+    }
+
+
+def check_accumulation_outcomes(db: Database, exchange_manager: ExchangeManager) -> List[str]:
+    """Проверяет неразрешённые накопления. Возвращает уведомления об исходах."""
+    messages: List[str] = []
+    try:
+        pending = db.get_pending_accumulations()
+    except Exception:
+        logger.exception("Накопления: не удалось получить список из БД")
+        return messages
+    if not pending:
+        return messages
+
+    now = datetime.utcnow()
+    logger.info("Проверяем исходы %d сигналов накопления...", len(pending))
+    for p in pending:
+        try:
+            days_passed = int((now - p["detected_at"]).total_seconds() // 86400)
+            limit = min(max(days_passed + 3, 5), 60)
+            df = exchange_manager.get_ohlcv(p["asset"], "1d", limit=limit)
+            if df.empty:
+                continue
+            df = df.iloc[:-1]  # формирующаяся свеча не считается
+            upd = resolve_accumulation_outcome(p, df, now=now)
+            db.update_accumulation_signal(p["id"], **upd)
+            if upd["status"]:
+                emoji = {"UP": "🚀", "DOWN": "📉", "EXPIRED": "😴"}[upd["status"]]
+                label = {
+                    "UP": "пробой зоны вверх",
+                    "DOWN": "пробой зоны вниз",
+                    "EXPIRED": f"{ACCUMULATION_EXPIRY_DAYS} дней без пробоя",
+                }[upd["status"]]
+                chg = ""
+                if upd.get("resolution_price") and p.get("price"):
+                    chg = f" ({(float(upd['resolution_price']) / float(p['price']) - 1) * 100:+.1f}% от цены сигнала)"
+                messages.append(
+                    f"{emoji} Накопление {p['asset']} ({p.get('strength') or '?'}): {label}{chg}"
+                )
+                logger.info("Накопление %s разрешено: %s", p["asset"], upd["status"])
+            time.sleep(0.4)
+        except Exception:
+            logger.exception("Накопления: ошибка проверки %s", p.get("asset"))
+    return messages
+
+
+def _accumulation_stats_lines(stats: Dict[str, Any]) -> List[str]:
+    """Секция дневной аналитики: сколько накоплений реально пампнулись."""
+    if not stats or not stats.get("total"):
+        return []
+    lines = [
+        "\n<b>📦 Накопления (исходы):</b>",
+        f"  всего {stats['total']} | ⏳ ждут {stats['pending']} | 🚀 вверх {stats['up']}"
+        f" | 📉 вниз {stats['down']} | 😴 истекло {stats['expired']}",
+    ]
+    for st, b in sorted(stats.get("by_strength", {}).items()):
+        lines.append(
+            f"  {st}: {b['up']}↑ / {b['down']}↓ / {b['expired']}– (ждут {b['pending']})"
+        )
+    return lines
+
+
 def _period_stats_line(label: str, analytics: Dict[str, Any]) -> str:
     """Одна строка сводки за период: сделки, W/L, win rate, P&L."""
     total = analytics.get("total", 0)
@@ -195,8 +321,14 @@ def build_daily_analytics_message(db: Database) -> str:
     week = db.get_trade_analytics(since=now - timedelta(days=7))
     all_time = db.get_trade_analytics()
 
+    try:
+        acc_lines = _accumulation_stats_lines(db.get_accumulation_stats())
+    except Exception:
+        logger.exception("Накопления: не удалось получить статистику исходов")
+        acc_lines = []
+
     if not all_time.get("total"):
-        return "📊 Аналитика сигналов: закрытых сделок пока нет."
+        return "\n".join(["📊 Аналитика сигналов: закрытых сделок пока нет."] + acc_lines)
 
     from src.utils.config import get_analysis_config
     risk_usd = get_analysis_config(load_config(CONFIG_PATH)).test_risk_usd
@@ -240,6 +372,27 @@ def build_daily_analytics_message(db: Database) -> str:
             lines.append(
                 f"  {tf}: {s['win_rate']:.0f}%  {s['wins']}W/{s['losses']}L  {s['pnl_usd']:+.1f}$"
             )
+
+    # BUY/SELL и confidence-бакеты — за всю историю: это контроль калибровки
+    # (paper-тест октября 2026: SELL 9/9 при BUY 12W/28L, а бакет 0.80+
+    # работал ХУЖЕ 0.70-0.79 — без этих срезов перекос не видно)
+    by_dir = all_time.get("by_direction", {})
+    if by_dir:
+        lines.append("\n<b>По направлению (всё время):</b>")
+        for d, s in sorted(by_dir.items()):
+            lines.append(
+                f"  {d}: {s['win_rate']:.0f}%  {s['wins']}W/{s['losses']}L  {s['pnl_usd']:+.1f}$"
+            )
+
+    by_conf = all_time.get("by_confidence", {})
+    if by_conf:
+        lines.append("\n<b>Калибровка confidence (всё время):</b>")
+        for bucket, s in sorted(by_conf.items()):
+            lines.append(
+                f"  {bucket}: {s['win_rate']:.0f}%  {s['wins']}W/{s['losses']}L  {s['pnl_usd']:+.1f}$"
+            )
+
+    lines += acc_lines
 
     return "\n".join(lines)
 
@@ -308,6 +461,18 @@ def track_signals(interval_seconds: int = 86400) -> None:
     logger.info("Трекер сигналов запущен. Интервал: %.1f ч.", hours)
 
     while True:
+        # Исходы накоплений проверяем независимо от активных сигналов —
+        # иначе при пустом трекере записи зависнут неразрешёнными
+        try:
+            for acc_text in check_accumulation_outcomes(db, exchange_manager):
+                for chat_id in subscribers:
+                    try:
+                        send_telegram_message(token=TELEGRAM_BOT_TOKEN, chat_id=chat_id, text=acc_text)
+                    except Exception as exc:
+                        logger.warning("Ошибка отправки исхода накопления подписчику %d: %s", chat_id, exc)
+        except Exception:
+            logger.exception("Ошибка проверки исходов накоплений")
+
         signals = db.get_open_signals()
         if not signals:
             logger.debug("Нет активных сигналов, ожидание...")

@@ -42,6 +42,8 @@ class AnalysisConfig:
     # signals
     min_confidence: float = 0.7
     test_risk_usd: float = 10.0
+    # BUY отключён на этих таймфреймах (см. config.yaml → analysis.signals)
+    buy_disabled_timeframes: tuple = ()
 
 
 def get_analysis_config(config: Dict[str, Any]) -> AnalysisConfig:
@@ -56,6 +58,9 @@ def get_analysis_config(config: Dict[str, Any]) -> AnalysisConfig:
         symmetry_tolerance=float(hs.get("symmetry_tolerance", 0.1)),
         min_confidence=float(sig.get("min_confidence", 0.7)),
         test_risk_usd=float(sig.get("test_risk_usd", 10.0)),
+        buy_disabled_timeframes=tuple(
+            str(tf) for tf in (sig.get("buy_disabled_timeframes") or [])
+        ),
     )
 
 

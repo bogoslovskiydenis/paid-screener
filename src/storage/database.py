@@ -168,6 +168,30 @@ class TelegramQuota(Base):
     day_iso = Column(String, nullable=False, index=True)
 
 
+class AccumulationSignal(Base):
+    """Журнал сигналов накопления: без него исход («памп позже» или нет)
+    непроверяем — рассылка уходит в Telegram и не оставляет следа."""
+    __tablename__ = "accumulation_signals"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    asset = Column(String, nullable=False, index=True)
+    detected_at = Column(DateTime, nullable=False, index=True)
+    price = Column(Float, nullable=False)          # цена на момент сигнала
+    zone_low = Column(Float, nullable=False)
+    zone_high = Column(Float, nullable=False)
+    score = Column(Float, nullable=True)           # аддитивный score детектора
+    strength = Column(String, nullable=True)       # STRONG/MEDIUM/WEAK
+    rsi = Column(Float, nullable=True)
+    factors = Column(JSON, nullable=True)          # список сработавших факторов
+    # NULL = ждём исхода; UP = закрытие выше зоны; DOWN = ниже; EXPIRED = 30 дней без пробоя
+    status = Column(String, nullable=True, index=True)
+    resolved_at = Column(DateTime, nullable=True)
+    resolution_price = Column(Float, nullable=True)
+    max_high = Column(Float, nullable=True)        # экстремумы за время ожидания
+    min_low = Column(Float, nullable=True)
+    last_checked_at = Column(DateTime, nullable=True)
+
+
 class Database:
     """Класс для работы с базой данных."""
 
@@ -489,6 +513,9 @@ class Database:
                 "by_timeframe": _group_stats(lambda t: t.timeframe),
                 "by_strength": _group_stats(lambda t: t.strength or "?"),
                 "by_confidence": _group_stats(_conf_bucket),
+                "by_direction": _group_stats(
+                    lambda t: (t.signal_type or "?").upper()
+                ),
             }
         finally:
             session.close()
@@ -645,6 +672,130 @@ class Database:
         except Exception:
             session.rollback()
             raise
+        finally:
+            session.close()
+
+    # ------------------------------------------------------------------
+    # Сигналы накопления (feedback loop для AccumulationDetector)
+    # ------------------------------------------------------------------
+
+    def add_accumulation_signal(self, sig: Dict[str, Any]) -> bool:
+        """Сохраняет сигнал накопления. False — по активу уже есть неразрешённый."""
+        session = self.get_session()
+        try:
+            asset = str(sig.get("asset") or "").upper()
+            if not asset:
+                return False
+            exists = (
+                session.query(AccumulationSignal)
+                .filter(
+                    AccumulationSignal.asset == asset,
+                    AccumulationSignal.status.is_(None),
+                )
+                .first()
+            )
+            if exists:
+                return False
+            price = float(sig["current_price"])
+            row = AccumulationSignal(
+                asset=asset,
+                detected_at=datetime.utcnow(),
+                price=price,
+                zone_low=float(sig["zone_low"]),
+                zone_high=float(sig["zone_high"]),
+                score=float(sig.get("confidence") or 0.0),
+                strength=str(sig.get("strength") or ""),
+                rsi=float(sig["rsi"]) if sig.get("rsi") is not None else None,
+                factors=_json_safe(sig.get("signals") or []),
+                status=None,
+                max_high=price,
+                min_low=price,
+            )
+            session.add(row)
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_pending_accumulations(self) -> List[Dict[str, Any]]:
+        """Неразрешённые сигналы накопления для проверки исхода."""
+        session = self.get_session()
+        try:
+            rows = (
+                session.query(AccumulationSignal)
+                .filter(AccumulationSignal.status.is_(None))
+                .order_by(AccumulationSignal.detected_at.asc())
+                .all()
+            )
+            return [
+                {
+                    "id": r.id,
+                    "asset": r.asset,
+                    "detected_at": r.detected_at,
+                    "price": r.price,
+                    "zone_low": r.zone_low,
+                    "zone_high": r.zone_high,
+                    "strength": r.strength,
+                    "max_high": r.max_high,
+                    "min_low": r.min_low,
+                }
+                for r in rows
+            ]
+        finally:
+            session.close()
+
+    def update_accumulation_signal(
+        self,
+        db_id: int,
+        max_high: Optional[float] = None,
+        min_low: Optional[float] = None,
+        status: Optional[str] = None,
+        resolution_price: Optional[float] = None,
+    ) -> None:
+        """Обновляет экстремумы; если status задан — фиксирует исход."""
+        session = self.get_session()
+        try:
+            row = session.query(AccumulationSignal).filter(AccumulationSignal.id == db_id).first()
+            if row is None:
+                return
+            if max_high is not None:
+                row.max_high = max(float(max_high), float(row.max_high or max_high))
+            if min_low is not None:
+                row.min_low = min(float(min_low), float(row.min_low or min_low))
+            if status is not None:
+                row.status = status
+                row.resolved_at = datetime.utcnow()
+                if resolution_price is not None:
+                    row.resolution_price = float(resolution_price)
+            row.last_checked_at = datetime.utcnow()
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def get_accumulation_stats(self) -> Dict[str, Any]:
+        """Сводка исходов накоплений: калибровка «СИЛЬНОЕ/СРЕДНЕЕ» по факту."""
+        session = self.get_session()
+        try:
+            rows = session.query(AccumulationSignal).all()
+            out: Dict[str, Any] = {
+                "total": len(rows), "pending": 0, "up": 0, "down": 0, "expired": 0,
+                "by_strength": {},
+            }
+            for r in rows:
+                key = {"UP": "up", "DOWN": "down", "EXPIRED": "expired"}.get(r.status or "", "pending")
+                out[key] += 1
+                st = (r.strength or "?").upper()
+                bucket = out["by_strength"].setdefault(
+                    st, {"pending": 0, "up": 0, "down": 0, "expired": 0}
+                )
+                bucket[key] += 1
+            return out
         finally:
             session.close()
 

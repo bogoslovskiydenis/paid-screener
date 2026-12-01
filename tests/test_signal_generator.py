@@ -366,45 +366,124 @@ class TestContradictionPenalty:
 
 
 class TestCapPrimaryExit:
-    """TP1 прижимается к входу: приоритет закрытой сделке, а не R/R.
+    """TP1 прижимается к входу, но не ближе 1R.
 
     Кейс AAVE 1d 2026-09-23: вход 147.72, TP1 167.75 (+13.5%) — не достигнут,
     хотя +5% (155) цена дала. План закрытия должен быть в пределах _MAX_EXIT_PCT.
+    Paper-тест 13.10–04.11.2026: прижатый TP1 имел R/R < 1 в 42/49 сделок
+    (медиана 0.47R), поэтому пол 1R главнее потолка exit_pct.
     """
 
     def test_far_tp1_replaced_with_level_within_limit(self):
         gen = SignalGenerator(min_confidence=0.5)
         entry = 147.72
+        sl = 144.0  # risk 3.72 → пол 1R = 151.44, уровень 152.0 проходит
         # RR-фильтр срезал ближний уровень 152.0, остался дальний 167.75
         pre_rr = [
             {"level": 152.0, "probability": 0.7},
             {"level": 167.75, "probability": 0.5},
         ]
         filtered = [{"level": 167.75, "probability": 0.5}]
-        out = gen._cap_primary_exit(entry, filtered, pre_rr, 0.04, "BUY")
+        out = gen._cap_primary_exit(entry, sl, filtered, pre_rr, 0.04, "BUY")
         assert out[0]["level"] == 152.0  # реальный уровень в пределах +4%
         assert out[1]["level"] == 167.75  # дальняя цель осталась как TP2
 
     def test_synthetic_exit_when_no_level_within_limit(self):
         gen = SignalGenerator(min_confidence=0.5)
         entry = 147.72
+        sl = 144.0
         filtered = [{"level": 167.75, "probability": 0.5}]
-        out = gen._cap_primary_exit(entry, filtered, filtered, 0.04, "BUY")
+        out = gen._cap_primary_exit(entry, sl, filtered, filtered, 0.04, "BUY")
         assert out[0]["level"] == pytest.approx(entry * 1.04)
         assert out[1]["level"] == 167.75
 
     def test_near_tp1_untouched(self):
         gen = SignalGenerator(min_confidence=0.5)
         entry = 100.0
+        sl = 98.0
         filtered = [{"level": 103.0, "probability": 0.7}, {"level": 110.0, "probability": 0.3}]
-        out = gen._cap_primary_exit(entry, filtered, filtered, 0.04, "BUY")
+        out = gen._cap_primary_exit(entry, sl, filtered, filtered, 0.04, "BUY")
         assert out == filtered
 
     def test_sell_capped_symmetrically(self):
         gen = SignalGenerator(min_confidence=0.5)
         entry = 100.0
+        sl = 102.0
         pre_rr = [{"level": 97.0, "probability": 0.7}, {"level": 85.0, "probability": 0.5}]
         filtered = [{"level": 85.0, "probability": 0.5}]
-        out = gen._cap_primary_exit(entry, filtered, pre_rr, 0.04, "SELL")
+        out = gen._cap_primary_exit(entry, sl, filtered, pre_rr, 0.04, "SELL")
         assert out[0]["level"] == 97.0
         assert out[1]["level"] == 85.0
+
+    def test_floor_1r_overrides_exit_pct_buy(self):
+        """Стоп шире потолка exit_pct: TP1 не прижимается ниже 1R.
+
+        Воспроизводит октябрь 2026: стоп 1.5×ATR ≈ −7%, потолок 1d = +4%.
+        Старое поведение дало бы синтетический TP1 на +4% (0.57R), новое —
+        на уровне 1R (+7%).
+        """
+        gen = SignalGenerator(min_confidence=0.5)
+        entry = 100.0
+        sl = 93.0  # risk 7 > потолок 4%
+        filtered = [{"level": 115.0, "probability": 0.4}]
+        out = gen._cap_primary_exit(entry, sl, filtered, filtered, 0.04, "BUY")
+        assert out[0]["level"] == pytest.approx(107.0)  # ровно 1R, не 104
+        assert out[1]["level"] == 115.0
+
+    def test_floor_1r_rejects_sub_1r_levels_from_pre_rr(self):
+        """Уровни из pre_rr ниже 1R не могут стать TP1."""
+        gen = SignalGenerator(min_confidence=0.5)
+        entry = 100.0
+        sl = 95.0  # пол 1R = 105, потолок 4% = 104 → лимит 105
+        pre_rr = [
+            {"level": 102.0, "probability": 0.7},  # 0.4R — должен быть отброшен
+            {"level": 112.0, "probability": 0.4},
+        ]
+        filtered = [{"level": 112.0, "probability": 0.4}]
+        out = gen._cap_primary_exit(entry, sl, filtered, pre_rr, 0.04, "BUY")
+        assert out[0]["level"] == pytest.approx(105.0)  # синтетика на 1R, не 102
+        assert out[1]["level"] == 112.0
+
+    def test_floor_1r_overrides_exit_pct_sell(self):
+        gen = SignalGenerator(min_confidence=0.5)
+        entry = 100.0
+        sl = 107.0  # risk 7 > потолок 4%
+        filtered = [{"level": 85.0, "probability": 0.4}]
+        out = gen._cap_primary_exit(entry, sl, filtered, filtered, 0.04, "SELL")
+        assert out[0]["level"] == pytest.approx(93.0)  # 1R вниз, не 96
+        assert out[1]["level"] == 85.0
+
+
+class TestBuyDisabledTimeframes:
+    """BUY на отключённых конфигом таймфреймах отбрасывается, SELL проходит."""
+
+    def _gen(self):
+        return SignalGenerator(
+            min_confidence=0.5, buy_disabled_timeframes=("1d",)
+        )
+
+    def test_buy_dropped_on_disabled_tf(self, df_up, monkeypatch):
+        gen = self._gen()
+        monkeypatch.setattr(
+            gen, "_evaluate_signals",
+            lambda *a, **k: {"signal_type": "BUY", "confidence": 0.9},
+        )
+        assert gen.analyze("BTC", "1d", df_up)["signal"] is None
+
+    def test_buy_allowed_on_other_tf(self, df_up, monkeypatch):
+        gen = self._gen()
+        monkeypatch.setattr(
+            gen, "_evaluate_signals",
+            lambda *a, **k: {"signal_type": "BUY", "confidence": 0.9},
+        )
+        sig = gen.analyze("BTC", "3d", df_up)["signal"]
+        assert sig is not None and sig["signal_type"] == "BUY"
+
+    def test_sell_allowed_on_disabled_tf(self, df_up, monkeypatch):
+        gen = self._gen()
+        monkeypatch.setattr(
+            gen, "_evaluate_signals",
+            lambda *a, **k: {"signal_type": "SELL", "confidence": 0.9},
+        )
+        sig = gen.analyze("BTC", "1d", df_up)["signal"]
+        assert sig is not None and sig["signal_type"] == "SELL"

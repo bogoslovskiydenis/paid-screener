@@ -52,7 +52,24 @@ assets:
   - FIL      # Filecoin
   - CAKE     # PancakeSwap
   - MARSCOIN # Marscoin (мем; в scan_blacklist для сканов, на вотчлист это не влияет)
-  # - HYPE   # HYPE/USDT — нет на Binance spot, включить при появлении пары
+  # --- топ по капитализации ≥$550M (добавлено 2026-10-12) ---
+  - HYPE     # Hyperliquid (капа $19.5B, пара появилась на Binance spot)
+  - TAO      # Bittensor ($3.4B)
+  - SKY      # Sky ($1.9B)
+  - ETC      # Ethereum Classic ($1.3B)
+  - POL      # POL, ex-MATIC ($1.1B)
+  - AERO     # Aerodrome Finance ($944M)
+  - ZRO      # LayerZero ($940M)
+  - NEXO     # NEXO ($835M)
+  - NIGHT    # Midnight ($829M)
+  - INJ      # Injective ($793M)
+  - STRK     # Starknet ($785M)
+  - STX      # Stacks ($725M)
+  - VET      # VeChain ($684M)
+  - RAY      # Raydium ($654M)
+  - PYTH     # Pyth Network ($631M)
+  - TIA      # Celestia ($584M)
+  - FET      # ASI Alliance, ex-Fetch.ai ($552M)
   - "LAB/USDT:USDT"  # LABtrade — на Binance только perpetual (spot нет), качаем свечи с фьючерсов
   # - XMR    # Monero — делистнут с Binance
   # - KAS    # Kaspa — нет на Binance spot
@@ -93,6 +110,11 @@ analysis:
   signals:
     min_confidence: 0.7
     test_risk_usd: 2.9     # риск на сделку под депозит 888$ и общий лимит 3% (paper-тест с 2026-10-11)
+    # Таймфреймы, на которых BUY-сигналы отключены. Paper-тест 13.10–04.11.2026:
+    # 1d BUY дал 11W/25L и −58$ из −50$ общего минуса; ни EMA-тренд актива,
+    # ни режим BTC (был выше EMA50 весь период) убытки не отфильтровывают.
+    # SELL и остальные таймфреймы не трогаем. Вернуть — убрать "1d" из списка.
+    buy_disabled_timeframes: ["1d"]
 
 updates:
   interval_seconds: 60
@@ -109,10 +131,10 @@ accumulation_scan:
   enabled: true               # Wyckoff-детектор накопления (или через --pump-scan флаг)
   scan_watchlist: true        # прогонять детектор и по монетам из assets, не только по внешним альтам
   timeframe: 1d               # дневной таймфрейм — накопление видно здесь
-  top_n: 50                   # больше монет чем pump scan — накопление редкое
+  top_n: 85                   # топ-85 монет (≈ капа от $550M)
   limit: 100                  # 100 дневных свечей = ~3 месяца
   min_volume_usd: 5000000
-  min_market_cap_usd: 50000000
+  min_market_cap_usd: 550000000  # монеты с капой от $550M
   sideways_period: 20         # сколько свечей смотреть для боковика
   sideways_threshold: 0.18    # монета в боковике ±18% за 20 дней
   rsi_min: 25.0               # RSI ниже = паника, не накопление
@@ -120,12 +142,13 @@ accumulation_scan:
   min_score: 0.55
 
 pump_scan:
-  enabled: false            # true — включить в каждой итерации; или запускать через --pump-scan
+  enabled: false             # детектор пампа включён (2026-10-12)
+  scan_watchlist: true      # прогонять и по монетам из assets, не только по внешним альтам
   timeframe: 1h             # таймфрейм для pump-анализа (1h — быстрее ловит движение)
-  top_n: 30                 # сколько топ-альтов сканировать
+  top_n: 85                 # топ-85 монет (≈ капа от $550M)
   limit: 120                # кол-во свечей (120h = 5 дней)
   min_volume_usd: 5000000   # минимальный суточный объём (фильтр ликвидности), $5M
-  min_market_cap_usd: 50000000  # минимальная рыночная капитализация, $50M (данные CoinGecko)
+  min_market_cap_usd: 550000000 # минимальная капа $550M (данные CoinGecko)
   volume_multiplier: 2.0    # объём прорыва >= N×avg(20)
   rsi_min: 35.0             # hard-фильтр снизу (ниже = нисходящий тренд)
   rsi_max: 72.0             # hard-фильтр сверху (выше = уже поздно)

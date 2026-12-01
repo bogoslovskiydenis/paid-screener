@@ -28,9 +28,15 @@ logger = setup_logger(__name__)
 class SignalGenerator:
     """Генератор торговых сигналов."""
     
-    def __init__(self, min_confidence: float = 0.6, test_risk_usd: float = 10.0):
+    def __init__(
+        self,
+        min_confidence: float = 0.6,
+        test_risk_usd: float = 10.0,
+        buy_disabled_timeframes: tuple = (),
+    ):
         self.min_confidence = min_confidence
         self.test_risk_usd = float(test_risk_usd)
+        self.buy_disabled_timeframes = tuple(buy_disabled_timeframes)
         self.candlestick_analyzer = CandlestickPatternAnalyzer()
         self.levels_analyzer = SupportResistanceAnalyzer()
         self.pattern_analyzer = HeadShouldersPattern()
@@ -172,6 +178,19 @@ class SignalGenerator:
                 vwap_data=vwap_data,
             )
 
+        # BUY на отключённых таймфреймах не выпускаем (config.yaml →
+        # analysis.signals.buy_disabled_timeframes); SELL проходит всегда
+        if (
+            signal_data
+            and signal_data.get("signal_type") == "BUY"
+            and timeframe in self.buy_disabled_timeframes
+        ):
+            logger.info(
+                "[%s/%s] BUY отключён конфигом для этого таймфрейма — сигнал отброшен",
+                asset, timeframe,
+            )
+            signal_data = None
+
         if signal_data and signal_data["confidence"] >= self.min_confidence:
             signal_data.update({
                 "asset": asset,
@@ -216,6 +235,9 @@ class SignalGenerator:
     # достигаться, а не рисовать красивый R/R (кейс AAVE 1d 2026-09-23:
     # TP1 +13.5% не взят, +5% закрылся бы — берём с запасом меньше).
     # Дальние уровни остаются в списке как TP2+.
+    # ВАЖНО: потолок уступает полу 1R (_cap_primary_exit) — стоп 1.5×ATR на
+    # 1d/3d обычно шире этих процентов, и без пола TP1 получал R/R < 1
+    # (42/49 сделок paper-теста октября 2026, медиана 0.47R).
     _MAX_EXIT_PCT: Dict[str, float] = {
         "5m":  0.005,
         "15m": 0.008,
@@ -564,23 +586,33 @@ class SignalGenerator:
     def _cap_primary_exit(
         self,
         entry_price: float,
+        stop_loss: float,
         filtered_tp: List[Dict[str, Any]],
         all_tp: List[Dict[str, Any]],
         exit_pct: float,
         direction: str,
     ) -> List[Dict[str, Any]]:
-        """Прижимает TP1 к входу, если ближайшая цель дальше exit_pct.
+        """Прижимает TP1 к входу, если ближайшая цель дальше exit_pct,
+        но никогда не ближе 1R от входа.
 
-        Приоритет — закрытая сделка, а не R/R: за TP1 нужно почти 100%
-        исполнение. Если TP1 дальше лимита, берём самый дальний реальный
-        уровень в пределах exit_pct (включая срезанные RR-фильтром),
-        без уровней — синтетическую цель на границе лимита.
-        Дальние цели остаются в списке как TP2+.
+        Paper-тест 13.10–04.11.2026: прижатый TP1 имел R/R < 1 в 42 из 49
+        сделок (медиана 0.47R) — стоп 1.5×ATR шире потолка exit_pct, и
+        «приоритет закрытой сделки» давал матожидание −0.3R. Поэтому пол
+        1R главнее потолка exit_pct: прижимаем цель, только пока она даёт
+        хотя бы 1R. Дальние цели остаются в списке как TP2+.
         """
+        risk = (
+            (entry_price - stop_loss) if direction == "BUY"
+            else (stop_loss - entry_price)
+        )
         if direction == "BUY":
             limit = entry_price * (1 + exit_pct)
+            floor_level = entry_price + risk if risk > 0 else entry_price
+            limit = max(limit, floor_level)
         else:
             limit = entry_price * (1 - exit_pct)
+            floor_level = entry_price - risk if risk > 0 else entry_price
+            limit = min(limit, floor_level)
 
         first = next(
             (tp["level"] for tp in filtered_tp
@@ -597,10 +629,10 @@ class SignalGenerator:
             if isinstance(tp.get("level"), (int, float))
         ]
         if direction == "BUY":
-            near = [p for p in candidates if entry_price < p <= limit]
+            near = [p for p in candidates if floor_level <= p <= limit]
             exit_level = max(near) if near else limit
         else:
-            near = [p for p in candidates if limit <= p < entry_price]
+            near = [p for p in candidates if limit <= p <= floor_level]
             exit_level = min(near) if near else limit
 
         logger.info(
@@ -806,9 +838,10 @@ class SignalGenerator:
         ):
             return None
 
-        # TP1 держим близко к входу: по нему работают «план закрытия» и трекер
+        # TP1 держим близко к входу (но не ближе 1R): по нему работают
+        # «план закрытия» и трекер
         filtered_tp = self._cap_primary_exit(
-            entry_price, filtered_tp, pre_rr_tp, max_exit_pct, "BUY",
+            entry_price, stop_loss, filtered_tp, pre_rr_tp, max_exit_pct, "BUY",
         )
 
         strength = "STRONG" if confidence >= 0.85 else "MEDIUM" if confidence >= 0.7 else "WEAK"
@@ -947,9 +980,10 @@ class SignalGenerator:
         ):
             return None
 
-        # TP1 держим близко к входу: по нему работают «план закрытия» и трекер
+        # TP1 держим близко к входу (но не ближе 1R): по нему работают
+        # «план закрытия» и трекер
         filtered_tp = self._cap_primary_exit(
-            entry_price, filtered_tp, pre_rr_tp, max_exit_pct, "SELL",
+            entry_price, stop_loss, filtered_tp, pre_rr_tp, max_exit_pct, "SELL",
         )
 
         strength = "STRONG" if confidence >= 0.85 else "MEDIUM" if confidence >= 0.7 else "WEAK"
@@ -1393,9 +1427,10 @@ class SignalGenerator:
             )
             return None
 
-        # TP1 держим близко к входу: по нему работают «план закрытия» и трекер
+        # TP1 держим близко к входу (но не ближе 1R): по нему работают
+        # «план закрытия» и трекер
         filtered_tp = self._cap_primary_exit(
-            entry_price, filtered_tp, pre_rr_tp,
+            entry_price, stop_loss, filtered_tp, pre_rr_tp,
             self._MAX_EXIT_PCT.get(timeframe, 0.04), "BUY",
         )
 

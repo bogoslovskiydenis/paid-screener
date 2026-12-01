@@ -52,6 +52,7 @@ def build_components(args: argparse.Namespace, config: dict) -> Components:
         signal_generator=SignalGenerator(
             min_confidence=args.min_confidence,
             test_risk_usd=acfg.test_risk_usd,
+            buy_disabled_timeframes=acfg.buy_disabled_timeframes,
         ),
         levels_analyzer=SupportResistanceAnalyzer(
             min_touches=acfg.min_touches,

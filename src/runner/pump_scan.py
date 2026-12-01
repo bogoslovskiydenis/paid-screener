@@ -57,8 +57,14 @@ def run_pump_scan(args, config: dict, c: Components) -> list:
     )
     logger.info("Pump scan: найдено %d альтов для анализа", len(alts))
 
+    targets = list(alts)
+    if bool(pump_cfg.get("scan_watchlist", True)):
+        watchlist = [a for a in sorted(main_assets) if a not in set(alts)]
+        targets += watchlist
+        logger.info("Pump scan: + %d монет из вотчлиста", len(watchlist))
+
     pump_signals = []
-    for alt in alts:
+    for alt in targets:
         try:
             df = c.exchange_manager.get_ohlcv(alt, timeframe, limit=limit)
             if df.empty or len(df) < 30:

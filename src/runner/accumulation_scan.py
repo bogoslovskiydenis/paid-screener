@@ -56,6 +56,10 @@ def run_accumulation_scan(args, config: dict, c: Components) -> list:
     for alt in targets:
         try:
             df = c.exchange_manager.get_ohlcv(alt, timeframe, limit=limit)
+            # Последняя свеча ещё формируется: её объём неполный, а low/close
+            # меняются весь день — факторы (bull/bear ratio, FVG, абсорбция)
+            # «испаряются» к закрытию. Считаем только по закрытым свечам.
+            df = df.iloc[:-1]
             if df.empty or len(df) < 50:
                 continue
             result = detector.detect(alt, df)
@@ -65,6 +69,13 @@ def run_accumulation_scan(args, config: dict, c: Components) -> list:
             logger.debug("Accumulation scan [%s]: ошибка — %s", alt, exc)
 
     acc_signals.sort(key=lambda x: x["confidence"], reverse=True)
+
+    # Журналируем в БД — иначе исход («памп позже» или слив) непроверяем
+    for sig in acc_signals:
+        try:
+            c.database.add_accumulation_signal(sig)
+        except Exception as exc:
+            logger.warning("Accumulation scan [%s]: не записан в БД — %s", sig.get("asset"), exc)
     logger.info(
         "Accumulation scan завершён: %d сигналов из %d монет",
         len(acc_signals), len(targets),
