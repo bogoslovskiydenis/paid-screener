@@ -74,3 +74,19 @@ python3 run_real.py --asset ETH --timeframes 4h --min-confidence 0.8 --export-js
 python3 run_real.py --asset ETH --timeframes 1d --limit 1000
 ```
 
+
+## Фоновый запуск (launchd)
+
+Цикл скринера + трекер TP/SL работают как сервис: стартуют при входе в систему,
+перезапускаются при падении, `caffeinate` не даёт Mac уснуть.
+
+```bash
+ops/service.sh install    # установить и запустить (после правки ops/*.plist — повторить)
+ops/service.sh status     # состояние и pid
+ops/service.sh restart    # перезапустить (нужно после правок кода)
+ops/service.sh stop       # остановить до следующего входа в систему
+ops/service.sh uninstall  # убрать автозапуск
+```
+
+Логи: `logs/screener.log` (ротация 10 × 10 МБ), падения процесса — `logs/launchd.out`.
+Подробные построчные индикаторы по каждому активу — `LOG_LEVEL=DEBUG`.

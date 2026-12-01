@@ -19,6 +19,9 @@ from src.utils.format_price import fmt_price
 from src.utils.session import session_line, session_risk_note, get_session
 from src.storage.database import Database
 from src.utils.config import Settings
+from src.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 load_dotenv()
 TELEGRAM_BOT_TOKEN: str = os.environ.get("TELEGRAM_BOT_TOKEN", "")
@@ -210,7 +213,7 @@ def collect_buy_signals(
                 entry_price = float(signal["entry_price"])
                 stop_loss = float(signal["stop_loss"])
             except (KeyError, TypeError, ValueError):
-                print(f"Пропуск {asset}/{timeframe}: некорректные entry_price/stop_loss")
+                logger.info(f"Пропуск {asset}/{timeframe}: некорректные entry_price/stop_loss")
                 continue
 
             results.append(
@@ -477,7 +480,7 @@ def _send_to_all(token: str, subscribers: Set[int], text: str, label: str) -> in
             send_telegram_message(token=token, chat_id=chat_id, text=text)
             sent += 1
         except Exception as exc:
-            print(f"{label}: ошибка отправки подписчику {chat_id}: {exc}")
+            logger.warning(f"{label}: ошибка отправки подписчику {chat_id}: {exc}")
     return sent
 
 
@@ -493,13 +496,13 @@ def _broadcast_with_quota(
     """Общий пайплайн рассылки: подписчики → фильтр confidence → квоты → сборка → отправка."""
     subscribers = load_subscribers(subscribers_path)
     if not subscribers:
-        print(f"{label}: подписчиков нет, рассылать некому.")
+        logger.info(f"{label}: подписчиков нет, рассылать некому.")
         return
 
     if min_confidence is not None:
         signals = [s for s in signals if float(s.get("confidence") or 0.0) >= min_confidence]
     if not signals:
-        print(f"{label}: нет сигналов с достаточной уверенностью.")
+        logger.info(f"{label}: нет сигналов с достаточной уверенностью.")
         return
 
     qdb = _quota_db()
@@ -508,7 +511,7 @@ def _broadcast_with_quota(
         if qdb.quota_can_send(quota_key_fn(s), MAX_SIGNAL_SENDS_PER_DAY, SIGNAL_COOLDOWN_HOURS)
     ]
     if not new_signals:
-        print(
+        logger.info(
             f"{label}: дневной лимит {MAX_SIGNAL_SENDS_PER_DAY} на актив/ТФ/тип исчерпан "
             f"или кулдаун {SIGNAL_COOLDOWN_HOURS}ч не прошёл."
         )
@@ -519,7 +522,7 @@ def _broadcast_with_quota(
     if sent > 0:
         for s in new_signals:
             qdb.quota_record(quota_key_fn(s))
-    print(f"{label}: отправлено {len(new_signals)} сигналов {sent} подписчикам.")
+    logger.info(f"{label}: отправлено {len(new_signals)} сигналов {sent} подписчикам.")
 
 
 def broadcast_trade_executed(
@@ -591,7 +594,7 @@ def poll_updates(token: str, offset: Optional[int] = None, timeout_s: int = 30) 
 
 def listen_for_subscribers(token: str, subscribers_path: Path) -> None:
     subscribers = load_subscribers(subscribers_path)
-    print(f"Текущих подписчиков: {len(subscribers)}")
+    logger.info(f"Текущих подписчиков: {len(subscribers)}")
 
     last_update_id: Optional[int] = None
 
@@ -599,12 +602,12 @@ def listen_for_subscribers(token: str, subscribers_path: Path) -> None:
         try:
             data = poll_updates(token, offset=(last_update_id + 1) if last_update_id is not None else None)
         except Exception as exc:
-            print(f"Ошибка запроса getUpdates: {exc}")
+            logger.warning(f"Ошибка запроса getUpdates: {exc}")
             time.sleep(5)
             continue
 
         if not data.get("ok"):
-            print(f"Ответ Telegram не ok: {data}")
+            logger.warning(f"Ответ Telegram не ok: {data}")
             time.sleep(5)
             continue
 
@@ -630,20 +633,20 @@ def listen_for_subscribers(token: str, subscribers_path: Path) -> None:
                 if chat_id not in subscribers:
                     subscribers.add(chat_id)
                     save_subscribers(subscribers_path, subscribers)
-                    print(f"Добавлен подписчик: {chat_id}")
+                    logger.info(f"Добавлен подписчик: {chat_id}")
                 try:
                     send_telegram_message(token, chat_id, "Вы подписаны на сигналы. Как только появится новый сигнал BUY, он придёт сюда.")
                 except Exception as exc:
-                    print(f"Не удалось отправить приветственное сообщение: {exc}")
+                    logger.warning(f"Не удалось отправить приветственное сообщение: {exc}")
             elif text.startswith("/stop"):
                 if chat_id in subscribers:
                     subscribers.remove(chat_id)
                     save_subscribers(subscribers_path, subscribers)
-                    print(f"Удалён подписчик: {chat_id}")
+                    logger.info(f"Удалён подписчик: {chat_id}")
                 try:
                     send_telegram_message(token, chat_id, "Вы отписаны от сигналов.")
                 except Exception as exc:
-                    print(f"Не удалось отправить сообщение об отписке: {exc}")
+                    logger.warning(f"Не удалось отправить сообщение об отписке: {exc}")
 
 
 def broadcast_signals(token: str, subscribers_path: Path, signals_file: Path, args: argparse.Namespace) -> None:
@@ -654,7 +657,7 @@ def broadcast_signals(token: str, subscribers_path: Path, signals_file: Path, ar
         try:
             chunk = load_signals(sf)
         except FileNotFoundError:
-            print(f"Файл не найден, пропускаем: {sf}")
+            logger.info(f"Файл не найден, пропускаем: {sf}")
             continue
         # мерж по таймфреймам: data.update(chunk) затирал бы весь актив,
         # если он встречается в нескольких файлах с разными ТФ
@@ -688,7 +691,7 @@ def broadcast_signals(token: str, subscribers_path: Path, signals_file: Path, ar
     )
 
     if not filtered_signals:
-        print("Нет сигналов, удовлетворяющих фильтрам.")
+        logger.info("Нет сигналов, удовлетворяющих фильтрам.")
         return
 
     today = date.today().isoformat()
@@ -946,19 +949,19 @@ def broadcast_spot_overview(
     quota_key = f"_market_overview|{today}"
     qdb = _quota_db()
     if qdb.quota_count(quota_key) >= max_per_day:
-        print(f"Обзор рынка уже отправлен {max_per_day} раз сегодня, пропускаем.")
+        logger.info(f"Обзор рынка уже отправлен {max_per_day} раз сегодня, пропускаем.")
         return
 
     message = build_spot_overview_message(results)
     if not message:
-        print("Нет данных для обзора рынка.")
+        logger.info("Нет данных для обзора рынка.")
         return
 
     sent = _send_to_all(token, subscribers, message, "Обзор рынка")
     if sent:
         qdb.quota_record(quota_key)
         count = qdb.quota_count(quota_key)
-        print(f"Отправлен обзор рынка {sent} подписчикам ({count}/{max_per_day} сегодня).")
+        logger.info(f"Отправлен обзор рынка {sent} подписчикам ({count}/{max_per_day} сегодня).")
 
 
 def build_liq_message(liq_result: Dict[str, Any]) -> Optional[str]:
@@ -1093,12 +1096,12 @@ def broadcast_liq_levels(
     quota_key = f"_liq_levels|{date.today().isoformat()}"
     qdb = _quota_db()
     if qdb.quota_count(quota_key) >= max_per_day:
-        print(f"Уровни ликвидации уже отправлены {max_per_day} раз сегодня, пропускаем.")
+        logger.info(f"Уровни ликвидации уже отправлены {max_per_day} раз сегодня, пропускаем.")
         return
 
     messages = [m for m in (build_liq_message(res) for res in liq_results) if m]
     if not messages:
-        print("Нет данных ликвидаций для отправки.")
+        logger.info("Нет данных ликвидаций для отправки.")
         return
 
     full_text = "\n\n─────────────────\n\n".join(messages)
@@ -1106,7 +1109,7 @@ def broadcast_liq_levels(
     sent = _send_to_all(token, subscribers, full_text, "Ликвидации")
     if sent:
         qdb.quota_record(quota_key)
-        print(f"Отправлены уровни ликвидаций {sent} подписчикам.")
+        logger.info(f"Отправлены уровни ликвидаций {sent} подписчикам.")
 
 
 def parse_args() -> argparse.Namespace:

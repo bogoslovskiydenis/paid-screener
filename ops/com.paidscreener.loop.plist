@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Автозапуск цикла скринера (paper/real — по .env) + трекер TP/SL внутри процесса.
+  launchd поднимает процесс при входе в систему и перезапускает при падении;
+  caffeinate -is не даёт Mac уснуть, пока цикл жив.
+
+  Установка:  ops/service.sh install
+  Остановка:  ops/service.sh stop
+  Статус:     ops/service.sh status
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.paidscreener.loop</string>
+    <key>WorkingDirectory</key>
+    <string>/Users/denis/WebstormProjects/paid-screener</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-is</string>
+        <string>/Users/denis/WebstormProjects/paid-screener/.venv/bin/python</string>
+        <string>run_real.py</string>
+        <string>--loop</string>
+        <string>--loop-interval</string>
+        <string>300</string>
+        <string>--export-json</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <!-- Основной лог — logs/screener.log (ротация). Сюда попадают только
+         стартовые print и трейсбеки падений. -->
+    <key>StandardOutPath</key>
+    <string>/Users/denis/WebstormProjects/paid-screener/logs/launchd.out</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/denis/WebstormProjects/paid-screener/logs/launchd.out</string>
+</dict>
+</plist>

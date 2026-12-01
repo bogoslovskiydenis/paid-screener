@@ -42,8 +42,7 @@ def run_iteration(args: argparse.Namespace, config: dict, c: Components) -> dict
     for asset in assets:
         results[asset] = {}
         for timeframe in timeframes:
-            logger.info("-" * 60)
-            logger.info("Обработка %s/%s", asset, timeframe)
+            logger.debug("Обработка %s/%s", asset, timeframe)
             try:
                 df = c.exchange_manager.get_ohlcv(asset, timeframe, limit=args.limit)
                 if df.empty:

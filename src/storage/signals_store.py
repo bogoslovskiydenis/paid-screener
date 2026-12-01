@@ -28,9 +28,22 @@ def has_active_buy(asset: str, exclude_tf: str = "") -> bool:
 def add_signal_to_tracker(signal: dict) -> bool:
     """Добавляет сигнал в БД. Возвращает True если сигнал новый."""
     db = _get_db()
-    evaluate_for_budget(signal, db.get_open_signals)
-    is_new = db.add_active_signal(signal)
     asset, tf = signal.get("asset"), signal.get("timeframe")
+    # Конфликт с уже открытой позицией по активу: такой BUY исполнитель не
+    # получит (см. timeframe_analyzer), поэтому и бюджет риска он занимать
+    # не должен. В трекере остаётся — для статистики.
+    conflict = None
+    if signal.get("signal_type") == "BUY":
+        if db.has_active_sell(asset):
+            conflict = f"есть активный SELL по {asset}"
+        elif db.has_active_buy(asset, exclude_tf=tf or ""):
+            conflict = f"{asset} уже куплен на другом таймфрейме"
+    if conflict:
+        signal["in_budget"] = False
+        signal["budget_reason"] = conflict
+    else:
+        evaluate_for_budget(signal, db.get_open_signals)
+    is_new = db.add_active_signal(signal)
     if is_new:
         logger.info("[%s/%s] ➕ Сигнал добавлен в трекер", asset, tf)
         if signal.get("in_budget"):

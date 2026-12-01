@@ -21,7 +21,9 @@ from telegram_bot import (
     send_telegram_message,
 )
 
-logger = logging.getLogger(__name__)
+from src.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 SUBSCRIBERS_PATH = Path("data/telegram_subscribers.json")
 

@@ -29,7 +29,7 @@ def analyze_timeframe(
 ) -> dict:
     """Полный анализ одного актива/таймфрейма. Возвращает result_data."""
 
-    logger.info(
+    logger.debug(
         "[%s/%s] Загружено %d свечей | цена $%s | диапазон %s – %s",
         asset, timeframe, len(df),
         fmt_price(df.iloc[-1]["close"]),
@@ -56,7 +56,7 @@ def analyze_timeframe(
             funding_rate_cache[asset] = c.exchange_manager.get_funding_rate(asset)
         funding_rate = funding_rate_cache[asset]
         if funding_rate is not None:
-            logger.info("[%s/%s] Funding Rate: %+.4f%%", asset, timeframe, funding_rate * 100)
+            logger.debug("[%s/%s] Funding Rate: %+.4f%%", asset, timeframe, funding_rate * 100)
 
     # Запускаем все индикаторы один раз через analyze()
     analysis = c.signal_generator.analyze(asset, timeframe, df)
@@ -78,7 +78,7 @@ def analyze_timeframe(
     chart_patterns = c.chart_pattern_detector.detect_all(df)
 
     # --- Логирование индикаторов ---
-    logger.info(
+    logger.debug(
         "[%s/%s] Уровни: поддержка %d, сопротивление %d",
         asset, timeframe,
         len(levels.get("support_levels", [])),
@@ -97,16 +97,16 @@ def analyze_timeframe(
     rsi_zone = rsi_analysis.get("rsi_zone", "NEUTRAL")
     rsi_signal_val = rsi_analysis.get("rsi_signal", "NEUTRAL")
     if rsi_value:
-        logger.info("[%s/%s] RSI: %.1f (%s) → %s", asset, timeframe, rsi_value, rsi_zone, rsi_signal_val)
+        logger.debug("[%s/%s] RSI: %.1f (%s) → %s", asset, timeframe, rsi_value, rsi_zone, rsi_signal_val)
     if pattern:
-        logger.info("[%s/%s] Свечной паттерн: %s", asset, timeframe, pattern)
+        logger.debug("[%s/%s] Свечной паттерн: %s", asset, timeframe, pattern)
     if hs_pattern:
-        logger.info(
+        logger.debug(
             "[%s/%s] Г&П: %s (%s)",
             asset, timeframe, hs_pattern["pattern_type"], hs_pattern["pattern_direction"],
         )
     for cp in (chart_patterns or []):
-        logger.info("[%s/%s] Паттерн: %s (%s)", asset, timeframe, cp["pattern_type"], cp["pattern_direction"])
+        logger.debug("[%s/%s] Паттерн: %s (%s)", asset, timeframe, cp["pattern_type"], cp["pattern_direction"])
 
     if signal and signal.get("signal_type") == "BUY" and not _btc_buy_allowed:
         old_conf = float(signal.get("confidence", 0))
@@ -148,7 +148,7 @@ def analyze_timeframe(
             funding_rate=funding_rate,
         )
 
-        logger.info(
+        logger.debug(
             "[%s/%s] 📊 Sentiment: %s | L/S: %s | OI Δ: %s | Δconf: %+.3f",
             asset, timeframe,
             sentiment_result.sentiment,
@@ -157,7 +157,7 @@ def analyze_timeframe(
             sentiment_result.confidence_delta,
         )
         for note in sentiment_result.notes:
-            logger.info("[%s/%s]    ↳ %s", asset, timeframe, note)
+            logger.debug("[%s/%s]    ↳ %s", asset, timeframe, note)
 
         if signal and sentiment_result.confidence_delta != 0:
             old_conf = float(signal.get("confidence", 0))
@@ -199,10 +199,10 @@ def analyze_timeframe(
                     )
                 execute_signal(asset, signal, timeframe)
     else:
-        logger.info("[%s/%s] Сигнал не сгенерирован (низкая уверенность)", asset, timeframe)
+        logger.debug("[%s/%s] Сигнал не сгенерирован (низкая уверенность)", asset, timeframe)
 
     atr_str = f"{_atr:.4f}" if _atr else "N/A"
-    logger.info(
+    logger.debug(
         "[%s/%s] ATR=%s | EMA=%s/%s | MACD=%s%s",
         asset, timeframe,
         atr_str,
@@ -230,7 +230,7 @@ def analyze_timeframe(
 
             trade_imb = _orderbook.get("trade_imbalance") or {}
             spoofing = _orderbook.get("spoofing") or {}
-            logger.info(
+            logger.debug(
                 "[%s/%s] OrderBook: bid=$%.0f ask=$%.0f imb=%.1f%% → %s | "
                 "mid_pressure=%+.3f%% | OFI=%s%s%s",
                 asset, timeframe,
@@ -245,14 +245,14 @@ def analyze_timeframe(
             )
 
     if _vwap.get("vwap"):
-        logger.info(
+        logger.debug(
             "[%s/%s] VWAP=%s (%s, %.1f%%)",
             asset, timeframe, fmt_price(_vwap["vwap"]),
             _vwap["vwap_signal"], _vwap["vwap_distance_pct"],
         )
 
     if _vol_profile.get("poc"):
-        logger.info(
+        logger.debug(
             "[%s/%s] VP: POC=%s | VAH=%s | VAL=%s | %s",
             asset, timeframe,
             fmt_price(_vol_profile["poc"]),
@@ -267,12 +267,12 @@ def analyze_timeframe(
             parts.append(_structure["bos"]["description"])
         if _structure.get("choch"):
             parts.append(_structure["choch"]["description"])
-        logger.info("[%s/%s] %s", asset, timeframe, " | ".join(parts))
+        logger.debug("[%s/%s] %s", asset, timeframe, " | ".join(parts))
 
     active_obs = [ob for ob in _order_blocks_all if not ob["mitigated"]]
     if active_obs:
         for ob in active_obs[:2]:
-            logger.info(
+            logger.debug(
                 "[%s/%s] OB %s: %s–%s (%d св. назад)",
                 asset, timeframe, ob["type"],
                 fmt_price(ob["ob_low"]), fmt_price(ob["ob_high"]),
