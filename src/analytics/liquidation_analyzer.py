@@ -370,6 +370,76 @@ class LiquidationAnalyzer:
         }
 
 
+def build_liq_heatmap(
+    ohlcv: pd.DataFrame, oi: pd.DataFrame, bucket: float,
+) -> Optional[Dict[str, Any]]:
+    """Тепловая карта ликвидаций во времени (оценка, не биржевые данные).
+
+    Идём по свечам и ведём «живые» кластеры ликвидаций:
+      * OI вырос — считаем, что на close свечи открылись новые позиции;
+        раскладываем прирост по плечам (_LEVERAGE_DIST) и ставим цены
+        ликвидации: лонги ниже входа, шорты выше. У каждого контракта есть
+        и лонг, и шорт, поэтому обе стороны получают прирост OI целиком;
+      * OI упал — позиции закрывались, какие именно неизвестно: все живые
+        кластеры уменьшаем пропорционально;
+      * цена дошла до кластера (low/high свечи) — он ликвидирован и исчезает.
+
+    ohlcv и oi должны быть одного периода. Возвращает
+    {"times": [unix-сек открытия свечи], "snapshots": [{номер корзины: USD}]},
+    цена корзины = номер * bucket. None — если данные не совместились.
+    """
+    if ohlcv is None or oi is None or ohlcv.empty or oi.empty or bucket <= 0 or len(ohlcv) < 2:
+        return None
+
+    candles = ohlcv[["timestamp", "high", "low", "close"]].sort_values("timestamp").copy()
+    step = candles["timestamp"].diff().median()
+    # Снимок OI на момент закрытия свечи
+    candles["close_time"] = candles["timestamp"] + step
+    merged = pd.merge_asof(
+        candles,
+        oi[["timestamp", "oi_usd"]].rename(columns={"timestamp": "close_time"}).sort_values("close_time"),
+        on="close_time", direction="nearest", tolerance=step / 2,
+    )
+    first = merged["oi_usd"].first_valid_index()
+    if first is None:
+        return None
+    merged = merged.loc[first:]
+
+    longs: Dict[int, float] = defaultdict(float)
+    shorts: Dict[int, float] = defaultdict(float)
+    times: List[int] = []
+    snapshots: List[Dict[int, float]] = []
+    prev_oi: Optional[float] = None
+    epoch = pd.Timestamp(0)
+
+    for ts, high, low, close, oi_usd in zip(
+        merged["timestamp"], merged["high"], merged["low"], merged["close"], merged["oi_usd"],
+    ):
+        for key in [k for k in longs if k * bucket >= low]:
+            del longs[key]
+        for key in [k for k in shorts if k * bucket <= high]:
+            del shorts[key]
+
+        if oi_usd == oi_usd:  # не NaN (у незакрытой свечи снимка OI ещё нет)
+            if prev_oi:
+                delta = oi_usd - prev_oi
+                if delta < 0:
+                    factor = oi_usd / prev_oi
+                    for book in (longs, shorts):
+                        for key in book:
+                            book[key] *= factor
+                elif delta > 0:
+                    for lev, weight in _LEVERAGE_DIST.items():
+                        longs[int(round(_liq_long(close, lev) / bucket))] += delta * weight
+                        shorts[int(round(_liq_short(close, lev) / bucket))] += delta * weight
+            prev_oi = oi_usd
+
+        times.append(int((ts - epoch) // pd.Timedelta(seconds=1)))
+        snapshots.append({**longs, **shorts})
+
+    return {"times": times, "snapshots": snapshots}
+
+
 # ─────────────────────────────────────────────────────────────────
 # Консольный форматтер
 # ─────────────────────────────────────────────────────────────────

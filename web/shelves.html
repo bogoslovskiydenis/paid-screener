@@ -16,6 +16,7 @@
     --buy: #008a17;
     --track: #efefef;
     --accent: #257de0;
+    --heat: 204, 102, 0;
   }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
@@ -29,6 +30,7 @@
       --buy: #00a888;
       --track: #2a2a2a;
       --accent: #338ced;
+      --heat: 255, 176, 32;
     }
   }
   :root[data-theme="dark"] {
@@ -42,6 +44,7 @@
     --buy: #00a888;
     --track: #2a2a2a;
     --accent: #338ced;
+    --heat: 255, 176, 32;
   }
 
   * { box-sizing: border-box; }
@@ -101,6 +104,22 @@
   .pricebar .right { margin-left: auto; text-align: right; }
   .notice { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); font-size: 13px; }
   .notice.error { border-color: var(--sell); }
+  .chartcard { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 10px; margin-bottom: 10px; }
+  .chart-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 8px; }
+  .chart-head .side-title { margin: 0; }
+  .chart-head .ohlc { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .chart-keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: 12px; color: var(--text-secondary); }
+  .chart-keys span { display: inline-flex; align-items: center; gap: 6px; }
+  .chart-keys i { width: 18px; height: 0; border-top: 2px solid; }
+  .chart-keys i.res { border-color: var(--sell); }
+  .chart-keys i.sup { border-color: var(--buy); }
+  .chart-keys i.plain { border-top: 1px dashed var(--text-secondary); }
+  .chart-keys i.shelf { border-top: 2px solid var(--text-secondary); }
+  .chart-keys i.heat { width: 22px; height: 8px; border: none; border-radius: 0 2px 2px 0; background: rgb(var(--heat)); }
+  label.chk { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+  label.chk input { height: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+  #chart { height: 440px; }
+  @media (max-width: 860px) { #chart { height: 320px; } }
   .legend { margin-top: 14px; font-size: 12px; color: var(--text-secondary); }
   .legend p { margin: 4px 0; }
 </style>
@@ -125,6 +144,23 @@
   </header>
 
   <div id="notice" class="notice" hidden></div>
+
+  <section class="chartcard">
+    <div class="chart-head">
+      <h2 class="side-title">График <span class="sub" id="chart-sub"></span></h2>
+      <span class="ohlc" id="ohlc"></span>
+      <div class="chart-keys">
+        <label class="chk" title="Столбики слева: сколько ликвидаций сейчас стоит на каждой цене. Подписаны самые крупные скопления"><input type="checkbox" id="liq" checked><i class="heat"></i>ликвидации сейчас</label>
+        <label class="chk" title="Фон под свечами: как зоны ликвидаций менялись во времени"><input type="checkbox" id="liq-map">история зон</label>
+        <span><i class="res"></i>сопротивление</span>
+        <span><i class="sup"></i>поддержка</span>
+        <span><i class="shelf"></i>с полкой в стакане</span>
+        <span><i class="plain"></i>без полки</span>
+      </div>
+    </div>
+    <div id="chart"></div>
+    <div class="muted" id="liq-status" style="font-size:12px"></div>
+  </section>
 
   <section class="side sell" id="sellers">
     <h2 class="side-title"><span class="swatch"></span>Продавцы <span class="sub">выше цены · заявки на продажу и сопротивления</span></h2>
@@ -152,10 +188,14 @@
   <div class="legend">
     <p id="coverage"></p>
     <p>Плотность — ценовая корзина стакана, в которой заявок в 3+ раза больше, чем в типичной (медианной) корзине своей стороны. Цена полки — самая крупная заявка внутри корзины.</p>
+    <p>На графике — последние 500 свечей выбранного таймфрейма и уровни из таблиц: сопротивления выше цены, поддержки ниже; в подписи линии — число касаний. Сплошная толстая линия — уровень, рядом с которым сейчас стоит плотность в стакане.</p>
+    <p>Столбики слева на графике — ликвидации, которые стоят сейчас: чем длиннее столбик, тем больше объём на этой цене; ниже цены ликвидируются лонги, выше — шорты. Подписаны самые крупные зоны: цена (или диапазон цен, если на текущем масштабе соседние столбики сливаются) и суммарный объём. Данные есть только за ~21 день, поэтому смотреть ликвидации лучше на 1h и 4h. «История зон» включает фон, показывающий, как зоны менялись во времени.</p>
+    <p id="liq-note">Карта ликвидаций — это оценка, а не данные биржи: Binance не раскрывает цены ликвидации чужих позиций. Считаем так: когда открытый интерес фьючерса растёт, значит, по текущей цене открылись новые позиции; для плеч 5×/10×/20×/50× ставим цены их ликвидации (лонги ниже, шорты выше). Когда цена доходит до зоны — она гаснет; когда открытый интерес падает — все зоны бледнеют. Учитываются позиции, открытые за последние ~21 день.</p>
     <p>Уровни с графика — те же поддержки/сопротивления, что считает скринер по свечам. «Полка в стакане» — рядом с уровнем сейчас стоит плотность; «вне стакана» — уровень дальше, чем отдаёт Binance.</p>
   </div>
 </div>
 
+<script src="/vendor/lightweight-charts.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const state = { asset: "BTC", tf: "1d", range: 5, paused: false, timer: null, refreshSec: 10, assets: [] };
@@ -248,7 +288,310 @@ function fill(sectionId, side, data, maxSize, farFirst) {
   root.querySelector('[data-slot="tf"]').textContent = "· " + data.tf;
 }
 
+// ---------- График ----------
+const chart = { api: null, series: null, lines: [], key: "", ts: null, last: null, loading: "", shift: 0 };
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function chartTheme() {
+  return {
+    layout: { background: { color: "transparent" }, textColor: cssVar("--text-secondary"), fontFamily: getComputedStyle(document.body).fontFamily },
+    grid: { vertLines: { color: cssVar("--track") }, horzLines: { color: cssVar("--track") } },
+    rightPriceScale: { borderColor: cssVar("--border") },
+    timeScale: { borderColor: cssVar("--border") },
+  };
+}
+function candleTheme() {
+  const up = cssVar("--buy"), down = cssVar("--sell");
+  return { upColor: up, borderUpColor: up, wickUpColor: up, downColor: down, borderDownColor: down, wickDownColor: down };
+}
+function pricePrecision(v) {
+  const a = Math.abs(v);
+  if (a >= 100) return 2;
+  if (a >= 1) return 4;
+  if (a >= 0.01) return 6;
+  return Math.min(12, Math.max(6, Math.ceil(-Math.log10(a)) + 3));
+}
+// ---------- Тепловая карта ликвидаций ----------
+const liq = { on: true, map: false, data: null, loading: "", redraw: null, palette: [] };
+const LIQ_PROFILE_WIDTH = 0.3;   // доля ширины графика под самый длинный столбик
+const LIQ_LABELS_PER_SIDE = 4;
+const LIQ_LABEL_GAP_PX = 16;
+function heatPalette() {
+  const rgb = cssVar("--heat");
+  liq.palette = Array.from({ length: 256 }, (_, v) => `rgba(${rgb}, ${(0.03 + 0.82 * Math.pow(v / 255, 1.4)).toFixed(3)})`);
+}
+const heatRenderer = {
+  draw(target) {
+    const d = liq.data;
+    if (!liq.map || !d || d.key !== chart.key) return;
+    target.useBitmapCoordinateSpace(({ context: ctx, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      const ts = chart.api.timeScale();
+      const half = ts.options().barSpacing / 2;
+      // Границы корзин по вертикали (rows + 1 штук), в пикселях холста
+      const ys = new Float64Array(d.rows + 1);
+      for (let k = 0; k <= d.rows; k++) {
+        const y = chart.series.priceToCoordinate(d.priceMin + (k - 0.5) * d.bucket);
+        if (y === null) return;
+        ys[k] = Math.round(y * vr);
+      }
+      const n = d.cols.length;
+      for (let i = 0; i < n; i++) {
+        const x = ts.timeToCoordinate(d.cols[i].time);
+        if (x === null) continue;
+        const left = Math.round((x - half) * hr);
+        // Последняя колонка — то, что живо сейчас: тянем до правого края
+        const right = i === n - 1 ? bitmapSize.width : Math.round((x + half) * hr);
+        if (right < 0 || left > bitmapSize.width) continue;
+        const arr = d.cols[i].levels;
+        for (let k = 0; k < d.rows; k++) {
+          const v = arr[k];
+          if (!v) continue;
+          ctx.fillStyle = liq.palette[v];
+          ctx.fillRect(left, ys[k + 1], right - left, ys[k] - ys[k + 1]);
+        }
+      }
+    });
+  },
+};
+// Профиль «ликвидации сейчас»: столбики от левого края, длина = объём на цене
+function profileGeometry(height) {
+  const d = liq.data;
+  if (!liq.on || !d || d.key !== chart.key || !d.now.length) return null;
+  const edge = (k) => chart.series.priceToCoordinate(d.priceMin + (k - 0.5) * d.bucket);
+  const bars = [];
+  for (const [k, usd] of d.now) {
+    const bottom = edge(k), top = edge(k + 1);
+    if (bottom === null || top === null) return null;
+    if (bottom < 0 || top > height) continue;          // за пределами видимых цен
+    bars.push({ k, usd, top, bottom, price: d.priceMin + k * d.bucket });
+  }
+  // Подписи — зоны: самые крупные столбики с каждой стороны от цены. Столбики,
+  // которые на экране ближе LIQ_LABEL_GAP_PX к вершине зоны, не выбрасываем,
+  // а прибавляем к ней: на сжатом масштабе крупное скопление у цены иначе
+  // пропадало бы из подписей.
+  const now = chart.last ? chart.last.close : 0;
+  const labels = [];
+  for (const side of [(b) => b.price < now, (b) => b.price >= now]) {
+    const zones = [];
+    for (const b of bars.filter(side).sort((a, c) => c.usd - a.usd)) {
+      const y = (b.top + b.bottom) / 2;
+      const zone = zones.find((z) => Math.abs(z.peakY - y) < LIQ_LABEL_GAP_PX);
+      if (zone) {
+        zone.usd += b.usd;
+        zone.lo = Math.min(zone.lo, b.price);
+        zone.hi = Math.max(zone.hi, b.price);
+      } else if (zones.length < LIQ_LABELS_PER_SIDE) {
+        zones.push({ k: b.k, peakUsd: b.usd, peakY: y, y, usd: b.usd, lo: b.price, hi: b.price });
+      }
+    }
+    labels.push(...zones);
+  }
+  // Зоны по разные стороны от цены могут оказаться рядом — раздвигаем подписи
+  labels.sort((a, c) => a.y - c.y);
+  for (let i = 1; i < labels.length; i++) {
+    labels[i].y = Math.max(labels[i].y, labels[i - 1].y + LIQ_LABEL_GAP_PX);
+  }
+  return { bars, labels, max: d.nowMax };
+}
+const profileBars = {
+  draw(target) {
+    target.useBitmapCoordinateSpace(({ context: ctx, bitmapSize, mediaSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      const g = profileGeometry(mediaSize.height);
+      if (!g) return;
+      const full = bitmapSize.width * LIQ_PROFILE_WIDTH;
+      const rgb = cssVar("--heat");
+      const strong = new Set(g.labels.map((l) => l.k));
+      for (const b of g.bars) {
+        const y0 = Math.round(b.top * vr), y1 = Math.round(b.bottom * vr);
+        const h = Math.max(1, y1 - y0 - (y1 - y0 > 3 ? 1 : 0));   // зазор между столбиками
+        ctx.fillStyle = `rgba(${rgb}, ${strong.has(b.k) ? 0.95 : 0.5})`;
+        ctx.fillRect(0, y0, Math.max(1, Math.round((b.usd / g.max) * full)), h);
+      }
+    });
+  },
+};
+const profileLabels = {
+  draw(target) {
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const g = profileGeometry(mediaSize.height);
+      if (!g) return;
+      const full = mediaSize.width * LIQ_PROFILE_WIDTH;
+      ctx.font = `600 11px ${getComputedStyle(document.body).fontFamily}`;
+      ctx.textBaseline = "middle";
+      const bg = cssVar("--surface-1"), ink = cssVar("--text-primary");
+      for (const l of g.labels) {
+        const range = l.lo === l.hi ? fmtPrice(l.lo) : `${fmtPrice(l.lo)} – ${fmtPrice(l.hi)}`;
+        const text = `${range} · ${fmtSize(l.usd, "USDT")}`;
+        const x = (l.peakUsd / g.max) * full + 6;
+        const w = ctx.measureText(text).width;
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = bg;
+        ctx.fillRect(x - 3, l.y - 8, w + 6, 16);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ink;
+        ctx.fillText(text, x, l.y);
+      }
+    });
+  },
+};
+const heatPrimitive = {
+  attached(p) { liq.redraw = p.requestUpdate; },
+  detached() { liq.redraw = null; },
+  updateAllViews() {},
+  paneViews() {
+    return [
+      { zOrder: () => "bottom", renderer: () => heatRenderer },
+      { zOrder: () => "bottom", renderer: () => profileBars },
+      { zOrder: () => "top", renderer: () => profileLabels },
+    ];
+  },
+};
+// Объём ликвидаций под курсором: {usd, now} — now=true, если это «стоит сейчас»
+function liqAt(time, price) {
+  const d = liq.data;
+  if (!d || d.key !== chart.key || price === null) return null;
+  const k = Math.round((price - d.priceMin) / d.bucket);
+  if (k < 0 || k >= d.rows) return null;
+  if (liq.map) {
+    const col = d.byTime.get(time);
+    return col && col[k] ? { usd: (col[k] / 255) * d.scaleUsd, now: false } : null;
+  }
+  return liq.on && d.nowByRow.has(k) ? { usd: d.nowByRow.get(k), now: true } : null;
+}
+async function loadLiq(asset, tf) {
+  const key = asset + "|" + tf;
+  if (!(liq.on || liq.map) || liq.loading === key) return;
+  liq.loading = key;
+  try {
+    const res = await fetch("/api/liq?" + new URLSearchParams({ asset, tf }));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    const cols = data.cols.map(([t, flat]) => {
+      const levels = new Uint8Array(data.rows);
+      for (let i = 0; i < flat.length; i += 2) levels[flat[i]] = flat[i + 1];
+      return { time: t + chart.shift, levels };
+    });
+    liq.data = {
+      key, ts: data.chart_ts, bucket: data.bucket, priceMin: data.price_min, rows: data.rows,
+      scaleUsd: data.scale_usd, cols, byTime: new Map(cols.map((c) => [c.time, c.levels])),
+      now: data.now, nowByRow: new Map(data.now), nowMax: Math.max(1, ...data.now.map((r) => r[1])),
+    };
+    $("liq-status").textContent = "";
+  } catch (e) {
+    if (liq.data && liq.data.key === key) liq.data = null;
+    $("liq-status").textContent = "Карта ликвидаций недоступна: " + e.message;
+  } finally {
+    if (liq.loading === key) liq.loading = "";
+    if (liq.redraw) liq.redraw();
+  }
+}
+
+function initChart() {
+  if (chart.api || !window.LightweightCharts) return;
+  const LC = window.LightweightCharts;
+  chart.api = LC.createChart($("chart"), {
+    autoSize: true,
+    crosshair: { mode: LC.CrosshairMode.Normal },
+    localization: { locale: "ru-RU" },
+    ...chartTheme(),
+  });
+  chart.series = chart.api.addCandlestickSeries({ ...candleTheme(), priceLineColor: cssVar("--text-secondary") });
+  heatPalette();
+  chart.series.attachPrimitive(heatPrimitive);
+  chart.api.subscribeCrosshairMove((p) => {
+    const bar = p && p.seriesData ? p.seriesData.get(chart.series) : null;
+    const hit = bar && p.point ? liqAt(p.time, chart.series.coordinateToPrice(p.point.y)) : null;
+    showOhlc(bar || chart.last, hit);
+  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    chart.api.applyOptions(chartTheme());
+    chart.series.applyOptions({ ...candleTheme(), priceLineColor: cssVar("--text-secondary") });
+    if (chart.levels) drawLevels(chart.levels);
+    heatPalette();
+    if (liq.redraw) liq.redraw();
+  });
+}
+function showOhlc(bar, hit) {
+  if (!bar) { $("ohlc").textContent = ""; return; }
+  const tail = hit ? ` · ликвидации на этой цене${hit.now ? " сейчас" : ""} ≈ ${fmtSize(hit.usd, "USDT")}` : "";
+  const ch = bar.open ? ((bar.close - bar.open) / bar.open) * 100 : 0;
+  $("ohlc").textContent = `О ${fmtPrice(bar.open)} · В ${fmtPrice(bar.high)} · Н ${fmtPrice(bar.low)} · З ${fmtPrice(bar.close)} · ${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(2)}%${tail}`;
+}
+async function loadChart(asset, tf) {
+  initChart();
+  if (!chart.api) { $("chart").replaceChildren(el("div", "empty", "Не загрузилась библиотека графика (web/vendor/lightweight-charts.js)")); return; }
+  const key = asset + "|" + tf;
+  if (chart.loading === key) return;
+  chart.loading = key;
+  try {
+    const res = await fetch("/api/chart?" + new URLSearchParams({ asset, tf }));
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (asset !== state.asset || tf !== state.tf) return;   // пока ждали, выбрали другое
+    if (!data.candles.length) throw new Error("нет свечей");
+    const intraday = tf.endsWith("h") || tf.endsWith("m");
+    // Библиотека рисует время в UTC; для внутридневных ТФ сдвигаем в местное
+    chart.shift = intraday ? -new Date().getTimezoneOffset() * 60 : 0;
+    const bars = data.candles.map((c) => ({ ...c, time: c.time + chart.shift }));
+    const newKey = chart.key !== key;
+    const prec = pricePrecision(bars[bars.length - 1].close);
+    chart.series.applyOptions({ priceFormat: { type: "price", precision: prec, minMove: Math.pow(10, -prec) } });
+    chart.api.applyOptions({ timeScale: { timeVisible: intraday, secondsVisible: false } });
+    chart.series.setData(bars);
+    chart.last = bars[bars.length - 1];
+    chart.key = key;
+    chart.ts = data.chart_ts;
+    if (newKey) {
+      // Последние ~150 свечей: на всех 500 уровни у цены сливаются
+      chart.api.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 5 });
+    }
+    $("chart-sub").textContent = `${asset.includes("/") ? asset : asset + "/USDT"} · ${tf}`;
+    showOhlc(chart.last);
+    const lv = chart.levels;
+    if (lv && lv.asset === asset && lv.tf === tf) drawLevels(lv); else clearLevels();
+    if (!liq.data || liq.data.key !== key || liq.data.ts !== data.chart_ts) loadLiq(asset, tf);
+  } catch (e) {
+    notice("График не загружен: " + e.message, true);
+  } finally {
+    if (chart.loading === key) chart.loading = "";
+  }
+}
+function clearLevels() {
+  chart.lines.forEach((l) => chart.series.removePriceLine(l));
+  chart.lines = [];
+}
+function drawLevels(data) {
+  clearLevels();
+  const LS = window.LightweightCharts.LineStyle;
+  const add = (levels, color, tag) => levels.forEach((lv) => {
+    const confirmed = lv.status === "confirmed";
+    chart.lines.push(chart.series.createPriceLine({
+      price: lv.price, color,
+      lineWidth: confirmed ? 2 : 1,
+      lineStyle: confirmed ? LS.Solid : LS.Dashed,
+      axisLabelVisible: true,
+      title: `${tag} ×${lv.touches}`,
+    }));
+  });
+  add(data.sellers.levels, cssVar("--sell"), "R");
+  add(data.buyers.levels, cssVar("--buy"), "S");
+}
+function updateChart(data) {
+  const key = data.asset + "|" + data.tf;
+  if (chart.key !== key || (data.chart_ts && data.chart_ts !== chart.ts)) loadChart(data.asset, data.tf);
+  chart.levels = data;
+  if (!chart.series || chart.key !== key) return;   // уровни дорисует loadChart
+  drawLevels(data);
+  // Свечи кэшируются на сервере на несколько минут — последнюю двигаем по цене стакана
+  if (chart.last) {
+    const b = chart.last;
+    chart.last = { ...b, close: data.price, high: Math.max(b.high, data.price), low: Math.min(b.low, data.price) };
+    chart.series.update(chart.last);
+  }
+}
+
 function render(data) {
+  updateChart(data);
   const all = [...data.sellers.shelves, ...data.buyers.shelves];
   const maxSize = Math.max(1e-12, ...all.map((s) => s.size));
   // Лестница по цене: у продавцов дальние сверху, у покупателей ближние сверху
@@ -301,7 +644,11 @@ function saveState() {
   const q = new URLSearchParams({ asset: state.asset, tf: state.tf, range: state.range });
   history.replaceState(null, "", "?" + q);
 }
-function apply() { saveState(); notice("Загрузка " + state.asset + "…"); load(); schedule(); }
+function apply() {
+  saveState(); notice("Загрузка " + state.asset + "…");
+  loadChart(state.asset, state.tf);
+  load(); schedule();
+}
 
 async function init() {
   const meta = await (await fetch("/api/meta")).json();
@@ -328,6 +675,16 @@ async function init() {
   $("asset").addEventListener("focus", (e) => e.target.select());
   $("tf").addEventListener("change", (e) => { state.tf = e.target.value; apply(); });
   $("range").addEventListener("change", (e) => { state.range = Number(e.target.value); apply(); });
+  const toggleLiq = () => {
+    liq.on = $("liq").checked;
+    liq.map = $("liq-map").checked;
+    const wanted = liq.on || liq.map;
+    if (wanted && (!liq.data || liq.data.key !== chart.key)) loadLiq(state.asset, state.tf);
+    else if (liq.redraw) liq.redraw();
+    if (!wanted) $("liq-status").textContent = "";
+  };
+  $("liq").addEventListener("change", toggleLiq);
+  $("liq-map").addEventListener("change", toggleLiq);
   $("pause").addEventListener("click", () => {
     state.paused = !state.paused;
     $("pause").textContent = state.paused ? "Продолжить" : "Пауза";

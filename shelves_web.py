@@ -11,7 +11,10 @@
   * плотности стакана — крупные скопления лимитных заявок (asks/bids);
   * уровни с графика — сопротивления/поддержки из SupportResistanceAnalyzer
     (те же, что видит генератор сигналов) с пометкой, стоит ли на уровне
-    объём в стакане.
+    объём в стакане;
+  * свечной график с этими уровнями (линии сопротивлений и поддержек);
+  * тепловую карту ликвидаций на графике — оценка по росту открытого
+    интереса фьючерсов Binance (см. build_liq_heatmap), не биржевые данные.
 """
 import argparse
 import asyncio
@@ -19,15 +22,18 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from bisect import bisect_left
+from typing import Any, Dict, List, Tuple
 
 # Свой файл лога: два процесса с RotatingFileHandler на один screener.log
 # затирают друг другу ротации.
 os.environ.setdefault("SCREENER_LOG_FILE", "logs/shelves_web.log")
 
+import pandas as pd  # noqa: E402
 from aiohttp import web  # noqa: E402
 
 from src.analytics.levels.support_resistance import SupportResistanceAnalyzer  # noqa: E402
+from src.analytics.liquidation_analyzer import LiquidationAnalyzer, build_liq_heatmap  # noqa: E402
 from src.analytics.orderbook_shelves import book_size_near, find_shelves  # noqa: E402
 from src.parsers.exchange_manager import ExchangeManager  # noqa: E402
 from src.utils.config import get_analysis_config, get_assets, load_config  # noqa: E402
@@ -36,7 +42,8 @@ from src.utils.logger import setup_logger  # noqa: E402
 logger = setup_logger(__name__)
 
 CONFIG_PATH = "config/config.yaml"
-PAGE_PATH = Path(__file__).parent / "web" / "shelves.html"
+WEB_DIR = Path(__file__).parent / "web"
+PAGE_PATH = WEB_DIR / "shelves.html"
 TIMEFRAMES = ["1h", "4h", "1d", "3d", "1w", "1M"]
 RANGES_PCT = [1.0, 2.0, 5.0, 10.0]
 
@@ -50,7 +57,8 @@ LEVELS_TTL_SEC = 300
 
 _executor = ThreadPoolExecutor(max_workers=1)  # ccxt-клиент не потокобезопасен
 _book_cache: Dict[str, Tuple[float, Dict]] = {}
-_levels_cache: Dict[Tuple[str, str], Tuple[float, Dict]] = {}
+# (время расчёта, уровни, свечи) — уровни и график всегда из одних и тех же свечей
+_chart_cache: Dict[Tuple[str, str], Tuple[float, Dict, List[Dict]]] = {}
 
 
 def _quote(asset: str) -> str:
@@ -70,17 +78,99 @@ def _fetch_book(manager: ExchangeManager, asset: str) -> Dict:
     return book
 
 
-def _fetch_levels(
+def _candles(df: pd.DataFrame) -> List[Dict[str, float]]:
+    """Свечи для графика: время — unix-секунды UTC открытия свечи."""
+    secs = (df["timestamp"] - pd.Timestamp(0)) // pd.Timedelta(seconds=1)
+    return [
+        {"time": int(t), "open": float(o), "high": float(h), "low": float(l), "close": float(c)}
+        for t, o, h, l, c in zip(secs, df["open"], df["high"], df["low"], df["close"])
+    ]
+
+
+def _fetch_chart(
     manager: ExchangeManager, analyzer: SupportResistanceAnalyzer, asset: str, tf: str,
-) -> Dict:
+) -> Tuple[float, Dict, List[Dict]]:
     key = (asset, tf)
-    hit = _levels_cache.get(key)
+    hit = _chart_cache.get(key)
+    if hit and time.time() - hit[0] < LEVELS_TTL_SEC:
+        return hit
+    df = manager.get_ohlcv(asset, tf, limit=500)
+    entry = (time.time(), analyzer.find_levels(df), _candles(df))
+    _chart_cache[key] = entry
+    return entry
+
+
+# Тепловая карта ликвидаций считается по часовым свечам и часовому OI
+# (Binance хранит историю OI 30 дней; 500 часов ≈ 21 день), затем сводится
+# к свечам выбранного таймфрейма: колонка = состояние на закрытие свечи.
+LIQ_PERIOD = "1h"
+LIQ_LIMIT = 500
+LIQ_BUCKET_PCT = 0.4      # высота ценовой корзины, % от текущей цены
+LIQ_MIN_LEVEL = 6         # из 255: слабее не отдаём, это шум
+_liq_cache: Dict[Tuple[str, str], Tuple[float, Dict]] = {}
+
+
+def _futures_symbol(asset: str) -> str:
+    if "/" in asset:
+        base, quote = asset.split("/")
+        return base + quote.split(":")[0]
+    return asset + "USDT"
+
+
+def _fetch_liq(app: web.Application, asset: str, tf: str) -> Dict[str, Any]:
+    key = (asset, tf)
+    hit = _liq_cache.get(key)
     if hit and time.time() - hit[0] < LEVELS_TTL_SEC:
         return hit[1]
-    df = manager.get_ohlcv(asset, tf, limit=500)
-    levels = analyzer.find_levels(df)
-    _levels_cache[key] = (time.time(), levels)
-    return levels
+    manager: ExchangeManager = app["manager"]
+    chart_ts, _, candles = _fetch_chart(manager, app["levels_analyzer"], asset, tf)
+
+    symbol = _futures_symbol(asset)
+    oi = app["liq_analyzer"].fetch_oi_history(symbol, period=LIQ_PERIOD, limit=LIQ_LIMIT)
+    if oi.empty:
+        raise RuntimeError(f"Binance Futures не отдал открытый интерес по {symbol}")
+    hourly = manager.get_ohlcv(asset, LIQ_PERIOD, limit=LIQ_LIMIT)
+    price = float(hourly["close"].iloc[-1])
+    # Корзина ~0.4% цены, округлённая до двух значащих цифр
+    bucket = float(f"{price * LIQ_BUCKET_PCT / 100:.2g}")
+    heat = build_liq_heatmap(hourly, oi, bucket)
+    if heat is None:
+        raise RuntimeError(f"Не удалось совместить свечи и открытый интерес по {symbol}")
+
+    # Каждой свече графика — последний часовой снимок внутри неё
+    times, snaps = heat["times"], heat["snapshots"]
+    picked: List[Tuple[int, Dict[int, float]]] = []
+    for i, candle in enumerate(candles):
+        end = candles[i + 1]["time"] if i + 1 < len(candles) else float("inf")
+        j = bisect_left(times, end) - 1
+        if j >= 0 and times[j] >= candle["time"]:
+            picked.append((candle["time"], snaps[j]))
+
+    values = sorted(v for _, snap in picked for v in snap.values() if v > 0)
+    if not values:
+        raise RuntimeError(f"За последние {LIQ_LIMIT} часов открытый интерес по {symbol} не рос")
+    # Шкала по 99-му перцентилю: один гигантский кластер не должен гасить остальные
+    scale = values[min(len(values) - 1, int(len(values) * 0.99))]
+    k_min = min(k for _, snap in picked for k in snap)
+    k_max = max(k for _, snap in picked for k in snap)
+    cols = []
+    for t, snap in picked:
+        flat: List[int] = []
+        for k, v in snap.items():
+            level = min(255, round(v / scale * 255))
+            if level >= LIQ_MIN_LEVEL:
+                flat += [k - k_min, level]
+        cols.append([t, flat])
+
+    payload = {
+        "asset": asset, "tf": tf, "symbol": symbol, "chart_ts": chart_ts,
+        "bucket": bucket, "price_min": k_min * bucket, "rows": k_max - k_min + 1,
+        "scale_usd": scale, "from_ts": times[0], "cols": cols,
+        # Что живо сейчас, в долларах без обрезки шкалой — для профиля слева
+        "now": [[k - k_min, round(v)] for k, v in sorted(picked[-1][1].items()) if v >= 1],
+    }
+    _liq_cache[key] = (time.time(), payload)
+    return payload
 
 
 def _annotate_levels(levels, side_book, mid, cover_pct, shelves, tol_pct):
@@ -114,8 +204,9 @@ def _build_payload(app: web.Application, asset: str, tf: str, range_pct: float) 
     mid = found["mid"]
 
     levels_error = None
+    chart_ts = None
     try:
-        levels = _fetch_levels(manager, app["levels_analyzer"], asset, tf)
+        chart_ts, levels, _ = _fetch_chart(manager, app["levels_analyzer"], asset, tf)
     except Exception as exc:  # уровни — дополнение, стакан показываем и без них
         logger.warning("Не удалось посчитать уровни %s/%s: %s", asset, tf, exc)
         levels = {"support_levels": [], "resistance_levels": []}
@@ -144,6 +235,8 @@ def _build_payload(app: web.Application, asset: str, tf: str, range_pct: float) 
             "levels_tol_pct": tol_pct,
         },
         "levels_error": levels_error,
+        # Метка расчёта свечей/уровней: сменилась — странице пора перезапросить /api/chart
+        "chart_ts": chart_ts,
         "sellers": sellers,
         "buyers": buyers,
     }
@@ -162,18 +255,55 @@ async def handle_meta(request: web.Request) -> web.Response:
     })
 
 
-async def handle_shelves(request: web.Request) -> web.Response:
-    app = request.app
+def _asset_tf(request: web.Request):
+    """Возвращает (asset, tf, None) либо (None, None, ответ с ошибкой)."""
     asset = request.query.get("asset", "BTC")
     tf = request.query.get("tf", "1d")
+    if asset not in request.app["state"]["assets"]:
+        return None, None, web.json_response({"error": f"Монеты {asset} нет в config.yaml"}, status=400)
+    if tf not in TIMEFRAMES:
+        return None, None, web.json_response({"error": f"Таймфрейм {tf} не поддерживается"}, status=400)
+    return asset, tf, None
+
+
+async def handle_chart(request: web.Request) -> web.Response:
+    app = request.app
+    asset, tf, bad = _asset_tf(request)
+    if bad is not None:
+        return bad
+    loop = asyncio.get_running_loop()
+    try:
+        chart_ts, _, candles = await loop.run_in_executor(
+            _executor, _fetch_chart, app["manager"], app["levels_analyzer"], asset, tf,
+        )
+    except Exception as exc:
+        logger.error("Ошибка /api/chart %s/%s: %s", asset, tf, exc, exc_info=True)
+        return web.json_response({"error": str(exc)}, status=502)
+    return web.json_response({"asset": asset, "tf": tf, "chart_ts": chart_ts, "candles": candles})
+
+
+async def handle_liq(request: web.Request) -> web.Response:
+    asset, tf, bad = _asset_tf(request)
+    if bad is not None:
+        return bad
+    loop = asyncio.get_running_loop()
+    try:
+        payload = await loop.run_in_executor(_executor, _fetch_liq, request.app, asset, tf)
+    except Exception as exc:
+        logger.warning("Ошибка /api/liq %s/%s: %s", asset, tf, exc)
+        return web.json_response({"error": str(exc)}, status=502)
+    return web.json_response(payload)
+
+
+async def handle_shelves(request: web.Request) -> web.Response:
+    app = request.app
+    asset, tf, bad = _asset_tf(request)
+    if bad is not None:
+        return bad
     try:
         range_pct = float(request.query.get("range", "5"))
     except ValueError:
         range_pct = 5.0
-    if asset not in app["state"]["assets"]:
-        return web.json_response({"error": f"Монеты {asset} нет в config.yaml"}, status=400)
-    if tf not in TIMEFRAMES:
-        return web.json_response({"error": f"Таймфрейм {tf} не поддерживается"}, status=400)
     range_pct = min(max(range_pct, 0.1), 20.0)
 
     loop = asyncio.get_running_loop()
@@ -199,10 +329,14 @@ def build_app() -> web.Application:
     app["levels_analyzer"] = SupportResistanceAnalyzer(
         min_touches=acfg.min_touches, price_tolerance=acfg.price_tolerance,
     )
+    app["liq_analyzer"] = LiquidationAnalyzer()
     app["state"] = {"assets": set(get_assets(config))}
     app.router.add_get("/", handle_index)
     app.router.add_get("/api/meta", handle_meta)
     app.router.add_get("/api/shelves", handle_shelves)
+    app.router.add_get("/api/chart", handle_chart)
+    app.router.add_get("/api/liq", handle_liq)
+    app.router.add_static("/vendor", WEB_DIR / "vendor")
     return app
 
 
