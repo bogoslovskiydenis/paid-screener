@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Результаты тестов</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f5f5f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e2;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --sell: #ec4647;
+    --buy: #008a17;
+    --track: #efefef;
+    --accent: #257de0;
+    --neg-rgb: 236, 70, 71;
+    --pos-rgb: 0, 138, 23;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2e2e2e;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --sell: #e5484d;
+      --buy: #00a888;
+      --track: #2a2a2a;
+      --accent: #338ced;
+      --neg-rgb: 229, 72, 77;
+      --pos-rgb: 0, 168, 136;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px 20px 40px;
+    background: var(--surface-0); color: var(--text-primary);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 14px; }
+  nav { display: flex; gap: 14px; font-size: 13px; }
+  nav a { color: var(--text-secondary); text-decoration: none; }
+  nav a:hover { color: var(--text-primary); }
+  nav a.current { color: var(--text-primary); font-weight: 600; }
+  .tabs { display: flex; gap: 6px; margin-left: auto; }
+  select, button {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; height: 32px;
+  }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: var(--text-secondary); }
+  button.on { border-color: var(--text-primary); font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-secondary); }
+  label.chk { flex-direction: row; align-items: center; gap: 6px; font-size: 13px; height: 32px; cursor: pointer; }
+  label.chk input { margin: 0; accent-color: var(--accent); }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 14px; margin-bottom: 10px; }
+  .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .card h2 .sub { font-weight: 400; font-size: 12px; color: var(--text-secondary); margin-left: 6px; }
+  h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+  .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  .filters .count { margin-left: auto; font-size: 12px; color: var(--text-secondary); align-self: center; }
+
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .kpi { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .kpi .name { font-size: 11px; color: var(--text-secondary); }
+  .kpi .value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .hint { font-size: 11px; color: var(--text-secondary); }
+
+  #equity { height: 300px; }
+  .readout { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; min-height: 17px; margin-bottom: 6px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 10px; }
+  .grid .card { margin: 0; }
+  .scroll { max-height: 330px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { font-size: 11px; font-weight: 500; color: var(--text-secondary); text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; position: sticky; top: 0; background: var(--surface-1); }
+  th.sortable { cursor: pointer; }
+  th.sortable:hover, th.sorted { color: var(--text-primary); }
+  td { padding: 5px 6px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  tbody tr:hover { background: var(--surface-0); }
+  td.name { font-weight: 600; }
+  .muted { color: var(--text-secondary); }
+  td.barcell { width: 26%; padding-right: 0; }
+  /* Столбик от середины: прибыль вправо, убыток влево */
+  .diverge { display: flex; height: 10px; background: var(--track); border-radius: 4px; overflow: hidden; }
+  .diverge span { flex: 1; display: flex; }
+  .diverge .neg { justify-content: flex-end; border-right: 1px solid var(--text-secondary); }
+  .diverge i { display: block; height: 100%; min-width: 2px; }
+  .diverge .neg i { background: var(--sell); border-radius: 4px 0 0 4px; }
+  .diverge .pos i { background: var(--buy); border-radius: 0 4px 4px 0; }
+  td.heat { text-align: right; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); }
+  .empty { color: var(--text-secondary); padding: 10px 0; font-size: 13px; }
+  .notice { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); font-size: 13px; }
+  .notice.error { border-color: var(--sell); }
+  .legend { margin-top: 14px; font-size: 12px; color: var(--text-secondary); }
+  .legend p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Результаты тестов</h1>
+    <nav>
+      <a href="/">Полки и график</a>
+      <a href="/results" class="current">Результаты тестов</a>
+    </nav>
+    <div class="tabs" id="tabs">
+      <button type="button" data-tab="paper">Paper-тест</button>
+      <button type="button" data-tab="backtest">Бэктест сигналов</button>
+      <button type="button" data-tab="research">Исследование BTC+ETH</button>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <!-- Paper-тест и бэктест: одна и та же аналитика по списку сделок -->
+  <div id="trades-view" hidden>
+    <section class="card">
+      <div class="filters" id="filters"></div>
+    </section>
+    <div class="kpis" id="kpis"></div>
+    <section class="card">
+      <h2>Накопленный результат <span class="sub">сумма R по дням закрытия сделок</span></h2>
+      <div class="readout" id="equity-readout"></div>
+      <div id="equity"></div>
+    </section>
+    <div class="grid" id="breakdowns"></div>
+    <section class="card" id="open-card" hidden style="margin-top:10px">
+      <h2>Открытые сигналы <span class="sub" id="open-sub"></span></h2>
+      <div class="scroll" id="open-table"></div>
+    </section>
+    <section class="card" style="margin-top:10px">
+      <h2>Сделки <span class="sub" id="trades-sub"></span></h2>
+      <div class="scroll" id="trades-table"></div>
+    </section>
+    <div class="legend">
+      <p>R — результат сделки в единицах риска: −1R — стоп, +1R — заработано столько же, сколько ставилось на стоп. Средний R — матожидание на сделку: выше нуля — система зарабатывает даже при винрейте ниже 50%.</p>
+      <p>Профит-фактор — сумма прибыльных R, делённая на сумму убыточных; выше 1 — в плюсе. Макс. просадка — самое глубокое падение накопленного результата от его пика.</p>
+      <p id="trades-note"></p>
+    </div>
+  </div>
+
+  <div id="research-view" hidden>
+    <section class="card">
+      <h2>Стратегии <span class="sub" id="research-sub"></span></h2>
+      <div class="scroll" style="max-height:none" id="research-table"></div>
+    </section>
+    <section class="card">
+      <h2>Доходность по годам, % <span class="sub">цвет — знак и величина, порядок строк как в таблице выше</span></h2>
+      <div class="scroll" style="max-height:none" id="yearly-table"></div>
+    </section>
+    <div class="legend">
+      <p>«Подбор» — период, на котором стратегии сравнивались; «проверка» — период после границы, который при подборе не использовался. Стратегия, которая хороша только на подборе, скорее всего подогнана.</p>
+      <p>Доходность — среднегодовая (CAGR). Sharpe — доходность на единицу колебаний: выше — ровнее. «В рынке» — доля времени с открытой позицией, остальное время — в USDT.</p>
+      <p><b>HOLD</b> — купить и держать (BTC_HOLD — только BTC, EW_HOLD — монеты поровну). <b>MA_N</b> — держать, пока цена выше средней за N дней. <b>DONCH_N</b> — вход на пробое максимума за N дней, выход на пробое минимума за N/2. <b>XSMOM_N</b> — раз в неделю 5 сильнейших монет за N дней. <b>RSI2_N</b> — покупка провала в растущем тренде (RSI(2) ниже N). <b>+REG</b> — то же, но всё в USDT, пока BTC ниже своей средней за 200 дней.</p>
+      <p>Страница показывает последний запуск research/spot_research.py — его параметры указаны в заголовке таблицы.</p>
+    </div>
+  </div>
+</div>
+
+<script src="/vendor/lightweight-charts.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const TABS = ["paper", "backtest", "research"];
+const state = { tab: "paper", run: "live", file: "", trades: [], filters: {}, dataset: null, researchSort: { key: "oos.sharpe", dir: -1 } };
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function notice(text, isError) {
+  const n = $("notice");
+  n.hidden = !text;
+  n.textContent = text || "";
+  n.className = "notice" + (isError ? " error" : "");
+}
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const signed = (v, d = 2) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+const fmtR = (v) => signed(v, 2) + "R";
+const fmtUsd = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + "$" + Math.abs(v).toFixed(2);
+function fmtPrice(v) {
+  if (v === null || v === undefined) return "—";
+  const a = Math.abs(v);
+  if (a === 0) return "0";
+  const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 6 : Math.min(12, Math.max(6, Math.ceil(-Math.log10(a)) + 3));
+  return a >= 100 ? Number(v.toFixed(d)).toLocaleString("ru-RU", { minimumFractionDigits: 2 }) : v.toFixed(d).replace(/\.?0+$/, "");
+}
+async function getJson(url) {
+  const res = await fetch(url);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function table(headers, rows) {
+  const t = el("table");
+  const hr = el("tr");
+  headers.forEach((h) => hr.appendChild(typeof h === "string" ? el("th", "", h) : h));
+  t.appendChild(el("thead")).appendChild(hr);
+  const tb = t.appendChild(el("tbody"));
+  rows.forEach((r) => tb.appendChild(r));
+  return t;
+}
+function row(cells) {
+  const tr = el("tr");
+  cells.forEach((c) => tr.appendChild(c instanceof Node ? c : el("td", c[0], c[1])));
+  return tr;
+}
+
+// ---------- Статистика по списку сделок ----------
+function stats(trades) {
+  let wins = 0, sum = 0, pos = 0, neg = 0, usd = 0, hasUsd = false, peak = 0, dd = 0;
+  for (const t of trades) {              // сделки уже отсортированы по дате закрытия
+    if (t.r > 0) { wins++; pos += t.r; } else neg -= t.r;
+    sum += t.r;
+    if (t.usd !== null && t.usd !== undefined) { usd += t.usd; hasUsd = true; }
+    peak = Math.max(peak, sum);
+    dd = Math.min(dd, sum - peak);
+  }
+  const n = trades.length;
+  return { n, wins, wr: n ? (wins / n) * 100 : 0, sum, avg: n ? sum / n : 0, pf: neg > 0 ? pos / neg : null, dd, usd: hasUsd ? usd : null };
+}
+function confBucket(c) {
+  if (c === null || c === undefined) return "нет данных";
+  if (c >= 0.85) return "0.85 и выше";
+  if (c >= 0.8) return "0.80–0.85";
+  if (c >= 0.75) return "0.75–0.80";
+  return "ниже 0.75";
+}
+const DIMENSIONS = [
+  { key: "timeframe", title: "По таймфрейму", get: (t) => t.timeframe },
+  { key: "signal_type", title: "По направлению", get: (t) => t.signal_type },
+  { key: "mode", title: "По режиму сигнала", get: (t) => t.mode },
+  { key: "conf", title: "По уверенности сигнала", get: (t) => confBucket(t.confidence), order: "name" },
+  { key: "outcome", title: "По исходу", get: (t) => t.outcome },
+  { key: "htf", title: "По старшему тренду", get: (t) => t.htf, optional: true },
+  { key: "budget", title: "По бюджету риска", get: (t) => (t.in_budget === null || t.in_budget === undefined ? null : t.in_budget ? "в бюджете" : "вне бюджета"), optional: true },
+  { key: "month", title: "По месяцам", get: (t) => t.date.slice(0, 7), order: "name" },
+  { key: "asset", title: "По монетам", get: (t) => t.asset },
+];
+function groupBy(trades, get) {
+  const groups = new Map();
+  for (const t of trades) {
+    const k = get(t);
+    if (k === null || k === undefined) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  return [...groups.entries()].map(([name, list]) => ({ name: String(name), ...stats(list) }));
+}
+function divergeBar(value, max) {
+  const cell = el("td", "barcell");
+  const bar = cell.appendChild(el("div", "diverge"));
+  const neg = bar.appendChild(el("span", "neg")), pos = bar.appendChild(el("span", "pos"));
+  if (value !== 0 && max > 0) {
+    const fill = (value < 0 ? neg : pos).appendChild(el("i"));
+    fill.style.width = Math.max(2, (Math.abs(value) / max) * 100) + "%";
+  }
+  return cell;
+}
+function breakdownCard(dim, trades) {
+  const groups = groupBy(trades, dim.get);
+  if (dim.optional && groups.length === 0) return null;
+  if (dim.order === "name") groups.sort((a, b) => a.name.localeCompare(b.name));
+  else groups.sort((a, b) => b.sum - a.sum);
+  const max = Math.max(1e-9, ...groups.map((g) => Math.abs(g.sum)));
+  const card = el("section", "card");
+  card.appendChild(el("h3", "", dim.title));
+  const box = card.appendChild(el("div", "scroll"));
+  box.appendChild(table(["", "Сделок", "Прибыльных", "Средний R", "Сумма R", ""], groups.map((g) => {
+    const tr = row([["name", g.name], ["", String(g.n)], ["muted", g.wr.toFixed(0) + "%"], ["", fmtR(g.avg)], ["", fmtR(g.sum)], divergeBar(g.sum, max)]);
+    tr.title = `Профит-фактор: ${g.pf === null ? "нет убытков" : g.pf.toFixed(2)} · макс. просадка ${fmtR(g.dd)}`;
+    return tr;
+  })));
+  return card;
+}
+
+// ---------- График накопленного результата ----------
+const equity = { api: null, series: null, byDay: new Map() };
+function initEquity() {
+  if (equity.api || !window.LightweightCharts) return;
+  const LC = window.LightweightCharts;
+  const ink = cssVar("--text-secondary"), track = cssVar("--track"), border = cssVar("--border");
+  equity.api = LC.createChart($("equity"), {
+    autoSize: true,
+    layout: { background: { color: "transparent" }, textColor: ink, fontFamily: getComputedStyle(document.body).fontFamily },
+    grid: { vertLines: { color: track }, horzLines: { color: track } },
+    rightPriceScale: { borderColor: border },
+    timeScale: { borderColor: border },
+    localization: { locale: "ru-RU" },
+    crosshair: { mode: LC.CrosshairMode.Magnet },
+  });
+  const pos = cssVar("--pos-rgb"), neg = cssVar("--neg-rgb");
+  equity.series = equity.api.addBaselineSeries({
+    baseValue: { type: "price", price: 0 },
+    topLineColor: `rgb(${pos})`, topFillColor1: `rgba(${pos}, .25)`, topFillColor2: `rgba(${pos}, .03)`,
+    bottomLineColor: `rgb(${neg})`, bottomFillColor1: `rgba(${neg}, .03)`, bottomFillColor2: `rgba(${neg}, .25)`,
+    lineWidth: 2,
+    priceFormat: { type: "custom", minMove: 0.01, formatter: (v) => v.toFixed(1) + "R" },
+  });
+  equity.api.subscribeCrosshairMove((p) => {
+    const key = p && p.time ? (typeof p.time === "string" ? p.time : `${p.time.year}-${String(p.time.month).padStart(2, "0")}-${String(p.time.day).padStart(2, "0")}`) : null;
+    const d = key ? equity.byDay.get(key) : null;
+    $("equity-readout").textContent = d ? `${key}: накоплено ${fmtR(d.total)} · за день ${fmtR(d.day)} на ${d.n} сделк${d.n === 1 ? "е" : "ах"}` : equity.summary || "";
+  });
+}
+function drawEquity(trades) {
+  initEquity();
+  if (!equity.api) { $("equity").replaceChildren(el("div", "empty", "Не загрузилась библиотека графика")); return; }
+  equity.byDay = new Map();
+  let total = 0;
+  for (const t of trades) {
+    total += t.r;
+    const d = equity.byDay.get(t.date) || { day: 0, n: 0, total: 0 };
+    d.day += t.r; d.n += 1; d.total = total;
+    equity.byDay.set(t.date, d);
+  }
+  const points = [...equity.byDay.entries()].map(([time, d]) => ({ time, value: d.total }));
+  equity.series.setData(points);
+  equity.api.timeScale().fitContent();
+  equity.summary = points.length ? `${points[0].time} — ${points[points.length - 1].time}, итог ${fmtR(total)}` : "Сделок нет";
+  $("equity-readout").textContent = equity.summary;
+}
+
+// ---------- Вкладки «Paper-тест» и «Бэктест» ----------
+const FILTERS = [
+  { key: "timeframe", label: "Таймфрейм", get: (t) => t.timeframe },
+  { key: "signal_type", label: "Направление", get: (t) => t.signal_type },
+  { key: "mode", label: "Режим", get: (t) => t.mode },
+  { key: "asset", label: "Монета", get: (t) => t.asset },
+];
+const CONF_STEPS = [["", "любая"], ["0.75", "от 0.75"], ["0.8", "от 0.80"], ["0.85", "от 0.85"]];
+
+function filtered() {
+  const f = state.filters;
+  return state.trades.filter((t) =>
+    FILTERS.every((d) => !f[d.key] || String(d.get(t)) === f[d.key]) &&
+    (!f.conf || (t.confidence ?? 0) >= Number(f.conf)) &&
+    (!f.budget || t.in_budget === true));
+}
+function select(label, options, value, onChange) {
+  const wrap = el("label", "", label);
+  const s = wrap.appendChild(el("select"));
+  options.forEach(([v, text]) => s.appendChild(new Option(text, v, false, v === value)));
+  s.addEventListener("change", () => onChange(s.value));
+  return wrap;
+}
+function buildFilters(sourceSelect) {
+  const box = $("filters");
+  box.replaceChildren(sourceSelect);
+  for (const d of FILTERS) {
+    const values = [...new Set(state.trades.map((t) => String(d.get(t))))].sort();
+    if (values.length < 2) { delete state.filters[d.key]; continue; }
+    if (!values.includes(state.filters[d.key])) delete state.filters[d.key];
+    box.appendChild(select(d.label, [["", "все"], ...values.map((v) => [v, v])], state.filters[d.key] || "", (v) => { state.filters[d.key] = v; renderTrades(); }));
+  }
+  box.appendChild(select("Уверенность", CONF_STEPS, state.filters.conf || "", (v) => { state.filters.conf = v; renderTrades(); }));
+  if (state.trades.some((t) => t.in_budget === true || t.in_budget === false)) {
+    const chk = el("label", "chk");
+    const input = chk.appendChild(el("input"));
+    input.type = "checkbox";
+    input.checked = !!state.filters.budget;
+    input.addEventListener("change", () => { state.filters.budget = input.checked; renderTrades(); });
+    chk.appendChild(document.createTextNode("только в бюджете риска"));
+    box.appendChild(chk);
+  } else delete state.filters.budget;
+  box.appendChild(el("span", "count")).id = "filter-count";
+}
+function kpi(name, value, hint) {
+  const k = el("div", "kpi");
+  k.appendChild(el("div", "name", name));
+  k.appendChild(el("div", "value", value));
+  if (hint) k.appendChild(el("div", "hint", hint));
+  return k;
+}
+function renderTrades() {
+  const trades = filtered();
+  const s = stats(trades);
+  $("filter-count").textContent = trades.length === state.trades.length ? `все ${s.n} сделок` : `${s.n} из ${state.trades.length} сделок`;
+  const cards = [
+    kpi("Сделок", String(s.n), `${s.wins} прибыльных`),
+    kpi("Прибыльных", s.n ? s.wr.toFixed(1) + "%" : "—"),
+    kpi("Средний R на сделку", s.n ? fmtR(s.avg) : "—", "матожидание"),
+    kpi("Сумма R", s.n ? fmtR(s.sum) : "—"),
+    kpi("Профит-фактор", s.pf === null ? "—" : s.pf.toFixed(2), "выше 1 — в плюсе"),
+    kpi("Макс. просадка", s.n ? fmtR(s.dd) : "—"),
+  ];
+  if (s.usd !== null) cards.splice(4, 0, kpi("Результат в $", fmtUsd(s.usd)));
+  $("kpis").replaceChildren(...cards);
+  drawEquity(trades);
+  $("breakdowns").replaceChildren(...DIMENSIONS.map((d) => breakdownCard(d, trades)).filter(Boolean));
+
+  const LIMIT = 300;
+  const hasUsd = trades.some((t) => t.usd !== null && t.usd !== undefined);
+  const latest = trades.slice(-LIMIT).reverse();
+  $("trades-sub").textContent = trades.length > LIMIT ? `последние ${LIMIT} из ${trades.length}` : `${trades.length}`;
+  const head = ["Закрыта", "Монета", "ТФ", "Напр.", "Режим", "Уверенность", "Исход", "R"];
+  if (hasUsd) head.push("$");
+  $("trades-table").replaceChildren(latest.length ? table(head, latest.map((t) => {
+    const cells = [["muted", t.closed || t.date], ["name", t.asset], ["", t.timeframe], ["", t.signal_type], ["muted", t.mode],
+      ["muted", t.confidence === null || t.confidence === undefined ? "—" : t.confidence.toFixed(2)], ["", t.outcome], ["", fmtR(t.r)]];
+    if (hasUsd) cells.push(["", t.usd === null || t.usd === undefined ? "—" : fmtUsd(t.usd)]);
+    const tr = row(cells);
+    if (t.entry !== undefined) tr.title = `Вход ${fmtPrice(t.entry)} → выход ${fmtPrice(t.exit)}` + (t.opened ? `\nОткрыта ${t.opened}` : "");
+    return tr;
+  })) : el("div", "empty", "Под фильтры не попало ни одной сделки"));
+}
+function renderOpen(open) {
+  $("open-card").hidden = false;
+  const inBudget = open.filter((o) => o.in_budget).length;
+  $("open-sub").textContent = open.length ? `${open.length}, из них в бюджете риска ${inBudget}` : "";
+  $("open-table").replaceChildren(open.length ? table(
+    ["Добавлен", "Монета", "ТФ", "Напр.", "Режим", "Уверенность", "Вход", "Стоп", "Цель 1", "Риск", "Бюджет"],
+    open.map((o) => {
+      const budget = el("td");
+      const b = budget.appendChild(el("span", "badge", o.in_budget === null ? "—" : o.in_budget ? "в бюджете" : "вне бюджета"));
+      if (o.budget_reason) b.title = o.budget_reason;
+      return row([["muted", o.added], ["name", o.asset], ["", o.timeframe], ["", o.signal_type], ["muted", o.mode],
+        ["muted", o.confidence === null ? "—" : Number(o.confidence).toFixed(2)], ["", fmtPrice(o.entry)], ["", fmtPrice(o.stop)],
+        ["", fmtPrice(o.tp1)], ["muted", o.risk_usd === null ? "—" : "$" + Number(o.risk_usd).toFixed(2)], budget]);
+    })) : el("div", "empty", "Открытых сигналов нет"));
+}
+function showTrades(trades, sourceSelect, note) {
+  state.trades = trades.filter((t) => typeof t.r === "number").sort((a, b) => (a.closed || a.date).localeCompare(b.closed || b.date));
+  $("trades-view").hidden = false;
+  $("research-view").hidden = true;
+  $("trades-note").textContent = note;
+  buildFilters(sourceSelect);
+  renderTrades();
+}
+async function loadPaper() {
+  const data = await getJson("/api/results/paper?" + new URLSearchParams({ run: state.run }));
+  state.run = data.run;
+  const options = data.runs.map((r) => [r.id, `${r.label} · ${r.trades} сделок${r.from ? ` · ${r.from} — ${r.to}` : ""}`]);
+  showTrades(data.trades, select("Прогон", options, state.run, (v) => { state.run = v; open(); }),
+    "Paper-тест: сделки, которые трекер скринера закрыл по сигналам на виртуальном депозите. «В бюджете риска» — сигнал прошёл общий лимит риска и исполнялся бы на реальном счёте; остальные только отслеживались.");
+  renderOpen(data.open);
+}
+async function loadBacktest() {
+  const data = await getJson("/api/results/backtest?" + new URLSearchParams({ file: state.file }));
+  state.file = data.file;
+  const trades = data.rows.map((r) => Object.fromEntries(data.fields.map((f, i) => [f, r[i]])));
+  const options = data.files.map((f) => [f.file, `${f.file} · ${f.timeframes.join(", ")} · ${f.trades} сделок · ${f.from} — ${f.to} · посчитан ${f.saved}`]);
+  $("open-card").hidden = true;
+  showTrades(trades, select("Прогон", options, state.file, (v) => { state.file = v; open(); }),
+    "Бэктест: сигналы генератора на исторических свечах, исход — стоп, первая цель или таймаут. Сделки по разным монетам идут одновременно, поэтому сумма R — это не доходность депозита, а мера качества сигналов. Новые прогоны запускаются из терминала (backtest.py --output data/backtest_имя.json) и появляются в списке сами.");
+}
+
+// ---------- Вкладка «Исследование» ----------
+const pick = (obj, path) => path.split(".").reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
+function heatCell(value, clip) {
+  const td = el("td", "heat", value === undefined || value === null ? "—" : signed(value, 1));
+  if (value) {
+    const alpha = 0.08 + 0.5 * Math.min(1, Math.abs(value) / clip);
+    td.style.background = `rgba(${cssVar(value > 0 ? "--pos-rgb" : "--neg-rgb")}, ${alpha.toFixed(2)})`;
+  }
+  return td;
+}
+function renderResearch(data) {
+  $("trades-view").hidden = true;
+  $("research-view").hidden = false;
+  const a = data.args || {};
+  const universe = a.assets ? a.assets.replace(/,/g, " + ") : `топ-${a.top_n} монет по обороту`;
+  $("research-sub").textContent = `${universe} · с ${a.start} · граница подбор/проверка ${a.split} · издержки ${a.cost}% на сторону · посчитано ${data.saved}`;
+  const cols = [
+    ["is.cagr", "Подбор: доходность"], ["is.max_dd", "просадка"], ["is.sharpe", "Sharpe"],
+    ["oos.cagr", "Проверка: доходность"], ["oos.max_dd", "просадка"], ["oos.sharpe", "Sharpe"],
+    ["full.cagr", "Всё время: доходность"], ["full.max_dd", "просадка"], ["full.sharpe", "Sharpe"],
+    ["full.exposure", "В рынке"], ["full.turnover_y", "Оборотов в год"],
+  ];
+  const names = Object.keys(data.results);
+  const { key, dir } = state.researchSort;
+  names.sort((x, y) => key === "name" ? dir * x.localeCompare(y) : dir * ((pick(data.results[x], key) ?? -1e9) - (pick(data.results[y], key) ?? -1e9)));
+  const th = (k, text) => {
+    const h = el("th", "sortable" + (k === key ? " sorted" : ""), text + (k === key ? (dir < 0 ? " ↓" : " ↑") : ""));
+    h.addEventListener("click", () => { state.researchSort = { key: k, dir: k === key ? -dir : (k === "name" ? 1 : -1) }; renderResearch(data); });
+    return h;
+  };
+  const fmt = (k, v) => v === undefined ? "—" : k.endsWith("sharpe") ? v.toFixed(2) : k.endsWith("turnover_y") ? v.toFixed(1) : k.endsWith("exposure") ? v.toFixed(0) + "%" : signed(v, 1) + "%";
+  $("research-table").replaceChildren(table(
+    [th("name", "Стратегия"), ...cols.map(([k, t]) => th(k, t))],
+    names.map((n) => row([["name", n], ...cols.map(([k]) => [k.endsWith("sharpe") ? "" : "muted", fmt(k, pick(data.results[n], k))])]))));
+
+  const years = [...new Set(names.flatMap((n) => Object.keys(data.results[n].yearly || {})))].sort();
+  $("yearly-table").replaceChildren(years.length ? table(["Стратегия", ...years],
+    names.map((n) => row([["name", n], ...years.map((y) => heatCell((data.results[n].yearly || {})[y], 100))]))) : el("div", "empty", "В файле нет разбивки по годам"));
+}
+
+// ---------- Навигация ----------
+async function open() {
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.tab));
+  const q = new URLSearchParams({ tab: state.tab });
+  if (state.tab === "paper" && state.run !== "live") q.set("run", state.run);
+  if (state.tab === "backtest" && state.file) q.set("file", state.file);
+  history.replaceState(null, "", "?" + q);
+  notice("Загрузка…");
+  try {
+    if (state.tab === "paper") await loadPaper();
+    else if (state.tab === "backtest") await loadBacktest();
+    else renderResearch(await getJson("/api/results/research"));
+    notice("");
+  } catch (e) {
+    $("trades-view").hidden = true;
+    $("research-view").hidden = true;
+    notice("Не удалось загрузить: " + e.message, true);
+  }
+}
+(function init() {
+  const q = new URLSearchParams(location.search);
+  if (TABS.includes(q.get("tab"))) state.tab = q.get("tab");
+  if (q.get("run")) state.run = q.get("run");
+  if (q.get("file")) state.file = q.get("file");
+  document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
+    if (state.tab === b.dataset.tab) return;
+    state.tab = b.dataset.tab;
+    state.filters = {};
+    open();
+  }));
+  open();
+})();
+</script>
+</body>
+</html>

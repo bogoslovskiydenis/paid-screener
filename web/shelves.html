@@ -56,6 +56,10 @@
   .wrap { max-width: 1180px; margin: 0 auto; }
   h1 { font-size: 18px; margin: 0; font-weight: 600; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 14px; }
+  nav { display: flex; gap: 14px; font-size: 13px; }
+  nav a { color: var(--text-secondary); text-decoration: none; }
+  nav a:hover { color: var(--text-primary); }
+  nav a.current { color: var(--text-primary); font-weight: 600; }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-left: auto; }
   label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-secondary); }
   select, input, button {
@@ -128,6 +132,10 @@
 <div class="wrap">
   <header>
     <h1>Полки продавцов и покупателей</h1>
+    <nav>
+      <a href="/" class="current">Полки и график</a>
+      <a href="/results">Результаты тестов</a>
+    </nav>
     <div class="controls">
       <label>Монета
         <input id="asset" list="assets" autocomplete="off" spellcheck="false">

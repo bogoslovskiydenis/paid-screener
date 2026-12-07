@@ -13,6 +13,8 @@
     (те же, что видит генератор сигналов) с пометкой, стоит ли на уровне
     объём в стакане;
   * свечной график с этими уровнями (линии сопротивлений и поддержек);
+  * страницу /results — результаты paper-теста, бэктестов и исследования
+    стратегий (см. results_web.py);
   * тепловую карту ликвидаций на графике — оценка по росту открытого
     интереса фьючерсов Binance (см. build_liq_heatmap), не биржевые данные.
 """
@@ -31,6 +33,8 @@ os.environ.setdefault("SCREENER_LOG_FILE", "logs/shelves_web.log")
 
 import pandas as pd  # noqa: E402
 from aiohttp import web  # noqa: E402
+
+import results_web  # noqa: E402
 
 from src.analytics.levels.support_resistance import SupportResistanceAnalyzer  # noqa: E402
 from src.analytics.liquidation_analyzer import LiquidationAnalyzer, build_liq_heatmap  # noqa: E402
@@ -337,6 +341,7 @@ def build_app() -> web.Application:
     app.router.add_get("/api/chart", handle_chart)
     app.router.add_get("/api/liq", handle_liq)
     app.router.add_static("/vendor", WEB_DIR / "vendor")
+    results_web.register(app)   # страница /results — результаты тестов
     return app
 
 
