@@ -116,3 +116,27 @@ class TestATR:
         val = calc.get_current(df_short)
         # Не должно падать
         assert val is None or isinstance(val, float)
+
+
+class TestSupportResistanceLevels:
+    def test_keeps_levels_near_price_after_long_decline(self):
+        """Долгое падение: старые многократно тронутые уровни далеко вверху
+        не должны вытеснять уровни рядом с текущей ценой."""
+        from src.analytics.levels.support_resistance import SupportResistanceAnalyzer
+
+        steps = np.repeat(np.linspace(400, 100, 40), 10)  # 40 «полок» по 10 свечей
+        closes = np.append(steps, [103.0] * 5)
+        df = pd.DataFrame({
+            "open": closes, "high": closes * 1.004, "low": closes * 0.996,
+            "close": closes, "volume": np.ones(len(closes)) * 1000.0,
+        })
+        levels = SupportResistanceAnalyzer().find_levels(df)
+        price = float(closes[-1])
+
+        for key in ("support_levels", "resistance_levels"):
+            prices = [lv["price"] for lv in levels[key]]
+            below = [p for p in prices if p < price]
+            above = [p for p in prices if p >= price]
+            assert below and (price - max(below)) / price < 0.05, key
+            assert above and (min(above) - price) / price < 0.10, key
+            assert len(below) <= 8 and len(above) <= 8

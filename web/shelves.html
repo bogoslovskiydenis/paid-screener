@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Полки продавцов и покупателей</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f5f5f4;
+    --surface-1: #ffffff;
+    --border: #e4e4e2;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --sell: #ec4647;
+    --buy: #008a17;
+    --track: #efefef;
+    --accent: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2e2e2e;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --sell: #e5484d;
+      --buy: #00a888;
+      --track: #2a2a2a;
+      --accent: #338ced;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2e2e2e;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --sell: #e5484d;
+    --buy: #00a888;
+    --track: #2a2a2a;
+    --accent: #338ced;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px 20px 40px;
+    background: var(--surface-0); color: var(--text-primary);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 14px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-left: auto; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-secondary); }
+  select, input, button {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; height: 32px;
+  }
+  input#asset { width: 150px; text-transform: uppercase; }
+  button { cursor: pointer; }
+  button:hover, select:hover, input:hover { border-color: var(--text-secondary); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .side { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 14px; }
+  .side-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .side-title .sub { font-weight: 400; font-size: 12px; color: var(--text-secondary); }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .sell .swatch, .sell .bar { background: var(--sell); }
+  .buy .swatch, .buy .bar { background: var(--buy); }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; }
+  @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
+  h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { font-size: 11px; font-weight: 500; color: var(--text-secondary); text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 5px 6px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  tbody tr:hover { background: var(--surface-0); }
+  td.price { font-weight: 600; }
+  td.muted, .muted { color: var(--text-secondary); }
+  td.barcell { width: 34%; padding-right: 0; }
+  .track { height: 10px; background: var(--track); border-radius: 0 4px 4px 0; overflow: hidden; }
+  .bar { height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .empty { color: var(--text-secondary); padding: 10px 0; font-size: 13px; }
+
+  .badge { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); }
+  .badge.confirmed { color: var(--text-primary); border-color: var(--text-secondary); font-weight: 600; }
+
+  .pricebar {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px;
+    margin: 10px 0; padding: 10px 14px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--surface-1);
+  }
+  .pricebar .now { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pricebar .pair { font-weight: 600; }
+  .pricebar .meta { font-size: 12px; color: var(--text-secondary); }
+  .pricebar .right { margin-left: auto; text-align: right; }
+  .notice { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); font-size: 13px; }
+  .notice.error { border-color: var(--sell); }
+  .legend { margin-top: 14px; font-size: 12px; color: var(--text-secondary); }
+  .legend p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Полки продавцов и покупателей</h1>
+    <div class="controls">
+      <label>Монета
+        <input id="asset" list="assets" autocomplete="off" spellcheck="false">
+        <datalist id="assets"></datalist>
+      </label>
+      <label>Уровни с графика
+        <select id="tf"></select>
+      </label>
+      <label>Диапазон стакана
+        <select id="range"></select>
+      </label>
+      <button id="pause" type="button">Пауза</button>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+
+  <section class="side sell" id="sellers">
+    <h2 class="side-title"><span class="swatch"></span>Продавцы <span class="sub">выше цены · заявки на продажу и сопротивления</span></h2>
+    <div class="cols">
+      <div><h3>Плотности в стакане</h3><div data-slot="shelves"></div></div>
+      <div><h3>Уровни с графика <span data-slot="tf"></span></h3><div data-slot="levels"></div></div>
+    </div>
+  </section>
+
+  <div class="pricebar">
+    <span class="pair" id="pair">—</span>
+    <span class="now" id="price">—</span>
+    <span class="meta" id="balance"></span>
+    <span class="meta right" id="updated"></span>
+  </div>
+
+  <section class="side buy" id="buyers">
+    <h2 class="side-title"><span class="swatch"></span>Покупатели <span class="sub">ниже цены · заявки на покупку и поддержки</span></h2>
+    <div class="cols">
+      <div><h3>Плотности в стакане</h3><div data-slot="shelves"></div></div>
+      <div><h3>Уровни с графика <span data-slot="tf"></span></h3><div data-slot="levels"></div></div>
+    </div>
+  </section>
+
+  <div class="legend">
+    <p id="coverage"></p>
+    <p>Плотность — ценовая корзина стакана, в которой заявок в 3+ раза больше, чем в типичной (медианной) корзине своей стороны. Цена полки — самая крупная заявка внутри корзины.</p>
+    <p>Уровни с графика — те же поддержки/сопротивления, что считает скринер по свечам. «Полка в стакане» — рядом с уровнем сейчас стоит плотность; «вне стакана» — уровень дальше, чем отдаёт Binance.</p>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { asset: "BTC", tf: "1d", range: 5, paused: false, timer: null, refreshSec: 10, assets: [] };
+
+function fmtPrice(v) {
+  const a = Math.abs(v);
+  if (a === 0) return "0";
+  let d;
+  if (a >= 100) d = 2; else if (a >= 1) d = 4; else if (a >= 0.01) d = 6;
+  else d = Math.min(12, Math.max(6, Math.ceil(-Math.log10(a)) + 3));
+  const s = v.toFixed(d);
+  return a >= 100 ? Number(s).toLocaleString("ru-RU", { minimumFractionDigits: 2 }) : s.replace(/\.?0+$/, "");
+}
+function fmtSize(v, quote) {
+  const a = Math.abs(v);
+  let s;
+  if (a >= 1e9) s = (v / 1e9).toFixed(2) + " млрд";
+  else if (a >= 1e6) s = (v / 1e6).toFixed(2) + " млн";
+  else if (a >= 1e3) s = (v / 1e3).toFixed(1) + " тыс";
+  else if (a >= 1) s = v.toFixed(1);
+  else s = v.toPrecision(3);
+  return quote === "USDT" ? "$" + s : s + " " + quote;
+}
+const fmtPct = (v) => (v < 1 ? v.toFixed(2) : v.toFixed(1)) + "%";
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function table(headers, rows) {
+  const t = el("table");
+  const hr = el("tr");
+  headers.forEach((h) => hr.appendChild(el("th", "", h)));
+  t.appendChild(el("thead")).appendChild(hr);
+  const tb = t.appendChild(el("tbody"));
+  rows.forEach((r) => tb.appendChild(r));
+  return t;
+}
+
+function shelvesTable(shelves, quote, maxSize, farFirst) {
+  if (!shelves.length) return el("div", "empty", "Плотностей в видимой части стакана нет");
+  const list = farFirst ? [...shelves].reverse() : shelves;
+  const rows = list.map((s) => {
+    const tr = el("tr");
+    tr.title = `Корзина ${fmtPrice(s.price_low)} – ${fmtPrice(s.price_high)}\n` +
+               `Крупнейшая заявка: ${fmtSize(s.max_order, quote)}`;
+    tr.appendChild(el("td", "price", fmtPrice(s.price)));
+    tr.appendChild(el("td", "muted", fmtPct(s.dist_pct)));
+    tr.appendChild(el("td", "", fmtSize(s.size, quote)));
+    tr.appendChild(el("td", "muted", "×" + s.ratio.toFixed(1)));
+    const cell = el("td", "barcell");
+    const track = cell.appendChild(el("div", "track"));
+    const bar = track.appendChild(el("div", "bar"));
+    bar.style.width = Math.max(1, (s.size / maxSize) * 100) + "%";
+    tr.appendChild(cell);
+    return tr;
+  });
+  return table(["Цена", "До цены", "Объём", "К медиане", ""], rows);
+}
+
+const STATUS = {
+  confirmed: "полка в стакане",
+  in_book: "без полки",
+  out_of_book: "вне стакана",
+};
+function levelsTable(levels, quote, farFirst, error) {
+  if (error) return el("div", "empty", "Уровни не посчитаны: " + error);
+  if (!levels.length) return el("div", "empty", "Уровней с этой стороны нет");
+  const list = farFirst ? [...levels].reverse() : levels;
+  const rows = list.map((lv) => {
+    const tr = el("tr");
+    tr.appendChild(el("td", "price", fmtPrice(lv.price)));
+    tr.appendChild(el("td", "muted", fmtPct(lv.dist_pct)));
+    tr.appendChild(el("td", "", String(lv.touches)));
+    tr.appendChild(el("td", lv.book_size === null ? "muted" : "", lv.book_size === null ? "—" : fmtSize(lv.book_size, quote)));
+    const st = el("td");
+    st.appendChild(el("span", "badge " + lv.status, STATUS[lv.status] || lv.status));
+    tr.appendChild(st);
+    return tr;
+  });
+  return table(["Уровень", "До цены", "Касаний", "В стакане рядом", ""], rows);
+}
+
+function fill(sectionId, side, data, maxSize, farFirst) {
+  const root = $(sectionId);
+  root.querySelector('[data-slot="shelves"]').replaceChildren(shelvesTable(side.shelves, data.quote, maxSize, farFirst));
+  root.querySelector('[data-slot="levels"]').replaceChildren(levelsTable(side.levels, data.quote, farFirst, data.levels_error));
+  root.querySelector('[data-slot="tf"]').textContent = "· " + data.tf;
+}
+
+function render(data) {
+  const all = [...data.sellers.shelves, ...data.buyers.shelves];
+  const maxSize = Math.max(1e-12, ...all.map((s) => s.size));
+  // Лестница по цене: у продавцов дальние сверху, у покупателей ближние сверху
+  fill("sellers", data.sellers, data, maxSize, true);
+  fill("buyers", data.buyers, data, maxSize, false);
+
+  $("pair").textContent = data.asset.includes("/") ? data.asset : data.asset + "/USDT";
+  $("price").textContent = fmtPrice(data.price);
+  const b = data.book, sell = data.sellers.total, buy = data.buyers.total;
+  const share = sell + buy > 0 ? Math.round((buy / (sell + buy)) * 100) : 50;
+  $("balance").textContent =
+    `в ±${fmtPct(b.range_pct)}: покупатели ${fmtSize(buy, data.quote)} (${share}%) · продавцы ${fmtSize(sell, data.quote)} (${100 - share}%)`;
+  $("updated").textContent = "стакан на " + new Date(data.ts * 1000).toLocaleTimeString("ru-RU");
+
+  let cov = `Binance отдал стакан на ${fmtPct(b.bid_cover_pct)} вниз и ${fmtPct(b.ask_cover_pct)} вверх от цены; ширина корзины ${b.bin_pct.toFixed(3)}%.`;
+  if (b.range_pct < b.requested_range_pct - 1e-9) {
+    cov += ` Запрошенный диапазон ±${fmtPct(b.requested_range_pct)} шире видимого стакана — показано ±${fmtPct(b.range_pct)}.`;
+  }
+  $("coverage").textContent = cov;
+  document.title = `${fmtPrice(data.price)} ${data.asset} · полки`;
+}
+
+function notice(text, isError) {
+  const n = $("notice");
+  n.hidden = !text;
+  n.textContent = text || "";
+  n.className = "notice" + (isError ? " error" : "");
+}
+
+let reqId = 0;
+async function load() {
+  const id = ++reqId;
+  const q = new URLSearchParams({ asset: state.asset, tf: state.tf, range: state.range });
+  try {
+    const res = await fetch("/api/shelves?" + q);
+    const data = await res.json();
+    if (id !== reqId) return;            // пока ждали, выбрали другую монету
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    notice("");
+    render(data);
+  } catch (e) {
+    if (id === reqId) notice("Не удалось обновить: " + e.message, true);
+  }
+}
+function schedule() {
+  clearInterval(state.timer);
+  if (!state.paused) state.timer = setInterval(load, state.refreshSec * 1000);
+}
+function saveState() {
+  const q = new URLSearchParams({ asset: state.asset, tf: state.tf, range: state.range });
+  history.replaceState(null, "", "?" + q);
+}
+function apply() { saveState(); notice("Загрузка " + state.asset + "…"); load(); schedule(); }
+
+async function init() {
+  const meta = await (await fetch("/api/meta")).json();
+  state.assets = meta.assets;
+  state.refreshSec = meta.refresh_sec;
+  const q = new URLSearchParams(location.search);
+  if (meta.assets.includes(q.get("asset"))) state.asset = q.get("asset");
+  else if (!meta.assets.includes(state.asset)) state.asset = meta.assets[0];
+  if (meta.timeframes.includes(q.get("tf"))) state.tf = q.get("tf");
+  if (meta.ranges_pct.includes(Number(q.get("range")))) state.range = Number(q.get("range"));
+
+  meta.assets.forEach((a) => { const o = el("option"); o.value = a; $("assets").appendChild(o); });
+  meta.timeframes.forEach((t) => $("tf").appendChild(new Option(t, t, false, t === state.tf)));
+  meta.ranges_pct.forEach((r) => $("range").appendChild(new Option("±" + r + "%", r, false, r === state.range)));
+  $("asset").value = state.asset;
+
+  const pickAsset = () => {
+    const v = $("asset").value.trim().toUpperCase();
+    if (v === state.asset) return;
+    if (!state.assets.includes(v)) { $("asset").value = state.asset; notice(`Монеты ${v} нет в вотчлисте config.yaml`, true); return; }
+    state.asset = v; $("asset").value = v; apply();
+  };
+  $("asset").addEventListener("change", pickAsset);
+  $("asset").addEventListener("focus", (e) => e.target.select());
+  $("tf").addEventListener("change", (e) => { state.tf = e.target.value; apply(); });
+  $("range").addEventListener("change", (e) => { state.range = Number(e.target.value); apply(); });
+  $("pause").addEventListener("click", () => {
+    state.paused = !state.paused;
+    $("pause").textContent = state.paused ? "Продолжить" : "Пауза";
+    schedule();
+    if (!state.paused) load();
+  });
+  apply();
+}
+init().catch((e) => notice("Сервер не отвечает: " + e.message, true));
+</script>
+</body>
+</html>

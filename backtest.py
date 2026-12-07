@@ -31,6 +31,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from src.analytics.levels.support_resistance import SupportResistanceAnalyzer
 from src.analytics.signals.generator import SignalGenerator
 from src.utils.config import load_config
 
@@ -155,6 +156,7 @@ def backtest_asset(
     min_confidence: float,
     tp_sweep: Optional[List[float]] = None,
     fee_pct: float = 0.0,
+    htf_levels: bool = False,
 ) -> List[Dict[str, Any]]:
     df = fetch_history(asset, timeframe, limit)
     if df is None or len(df) < warmup + 10:
@@ -187,6 +189,31 @@ def backtest_asset(
             return "BEAR"
         return "MIX"
 
+    # Уровни старших ТФ для режима отскока (--htf-levels): считаем только по
+    # ЗАКРЫТЫМ свечам старшего ТФ до текущего момента, кэш по индексу свечи
+    LEVELS_HTF_MAP = {"4h": ["1d", "3d"], "1d": ["3d", "1w", "1M"], "3d": ["1w", "1M"]}
+    level_dfs: List[pd.DataFrame] = []
+    if htf_levels:
+        for tf2 in LEVELS_HTF_MAP.get(timeframe, []):
+            d2 = fetch_history(asset, tf2, 600)
+            if d2 is not None and len(d2) >= 30:
+                level_dfs.append(d2)
+    _sr = SupportResistanceAnalyzer()
+    _levels_cache: Dict[Any, List[Dict[str, Any]]] = {}
+
+    def _htf_levels_at(ts) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for n, d2 in enumerate(level_dfs):
+            idx = int(d2["timestamp"].searchsorted(ts, side="right")) - 2
+            if idx < 20:
+                continue
+            key = (n, idx)
+            if key not in _levels_cache:
+                lv = _sr.find_levels(d2.iloc[max(0, idx - 499): idx + 1])
+                _levels_cache[key] = lv["support_levels"] + lv["resistance_levels"]
+            out.extend(_levels_cache[key])
+        return out
+
     generator = SignalGenerator(min_confidence=min_confidence)
     trades: List[Dict[str, Any]] = []
     open_until = -1  # индекс, до которого позиция «занята» (одна позиция на актив/ТФ)
@@ -196,7 +223,10 @@ def backtest_asset(
             continue
         window_df = df.iloc[max(0, i - window + 1): i + 1].reset_index(drop=True)
         try:
-            signal = generator.generate_signal(asset, timeframe, window_df)
+            signal = generator.generate_signal(
+                asset, timeframe, window_df,
+                htf_levels=_htf_levels_at(df.iloc[i]["timestamp"]) if level_dfs else None,
+            )
         except Exception:
             continue
         if not signal:
@@ -213,7 +243,8 @@ def backtest_asset(
             "signal_type": signal["signal_type"],
             "strength": signal.get("strength"),
             "confidence": round(float(signal.get("confidence") or 0), 3),
-            "mode": signal.get("signal_label") or signal.get("mode") or signal.get("entry_mode") or "score",
+            "mode": (signal.get("signal_label") or signal.get("mode") or signal.get("entry_mode") or "score")
+                    + ("_HTF" if signal.get("htf_level_used") else ""),
             "date": str(df.iloc[i]["timestamp"].date()),
             "entry": float(signal["entry_price"]),
             "sl": float(signal["stop_loss"]),
@@ -330,6 +361,8 @@ def main() -> None:
     parser.add_argument("--tp-sweep", type=str, default="",
                         help="Свип дистанции TP в R, напр. '0.7,1.0,1.5,2.0'")
     parser.add_argument("--fee-pct", type=float, default=0.0, help="Комиссия на сторону в процентах (Binance spot = 0.1)")
+    parser.add_argument("--htf-levels", action="store_true",
+                        help="Режим отскока опирается и на уровни старших ТФ")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--output", type=str, default=str(RESULTS_PATH))
     args = parser.parse_args()
@@ -354,6 +387,7 @@ def main() -> None:
                 args.limit, args.window, args.warmup, args.step, args.max_hold, args.min_confidence,
                 [float(x) for x in args.tp_sweep.split(",") if x.strip()] or None,
                 args.fee_pct,
+                args.htf_levels,
             ): (a, tf)
             for a, tf in jobs
         }

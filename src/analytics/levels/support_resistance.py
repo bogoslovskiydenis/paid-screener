@@ -39,78 +39,64 @@ class SupportResistanceAnalyzer:
         median_range = float(np.median((df["high"] - df["low"]) / df["close"]))
         tolerance = max(self.price_tolerance, median_range * 0.5)
 
-        resistance_levels = self._find_resistance_levels(highs, df, tolerance)
-        support_levels = self._find_support_levels(lows, df, tolerance)
-        
+        current_price = float(df["close"].iloc[-1])
+        resistance_levels = self._cluster_levels(highs, tolerance, current_price)
+        support_levels = self._cluster_levels(lows, tolerance, current_price)
+
         return {
             "support_levels": support_levels,
             "resistance_levels": resistance_levels
         }
-    
-    def _find_resistance_levels(
+
+    # Сколько уровней оставлять с каждой стороны от текущей цены
+    _MAX_LEVELS_PER_SIDE = 8
+
+    def _cluster_levels(
         self,
-        highs: np.ndarray,
-        df: pd.DataFrame,
+        prices: np.ndarray,
         tolerance: float,
+        current_price: float,
     ) -> List[Dict[str, Any]]:
-        """Находит уровни сопротивления."""
-        levels = []
+        """Кластеризует экстремумы свечей в уровни и оставляет ближайшие к цене.
+
+        Отбирать «топ по strength» нельзя: strength упирается в 1.0 уже при
+        5 касаниях, на 500 свечах таких уровней большинство, и при равенстве
+        в топ попадали самые старые — далёкие от цены (ETH 1d 2026-12-07:
+        «поддержки» 2624–4564 при цене 1490, рядом с ценой ни одного уровня).
+        """
         price_groups = defaultdict(list)
 
-        for i, high in enumerate(highs):
+        for i, value in enumerate(prices):
             for price in price_groups.keys():
-                if abs(high - price) / price <= tolerance:
+                if abs(value - price) / price <= tolerance:
                     price_groups[price].append(i)
                     break
             else:
-                price_groups[high].append(i)
-        
-        for price, indices in price_groups.items():
-            if len(indices) >= self.min_touches:
-                touches = len(indices)
-                strength = min(touches / 5.0, 1.0)
-                
-                levels.append({
-                    "price": float(price),
-                    "strength": strength,
-                    "touches": touches
-                })
-        
-        levels.sort(key=lambda x: x["strength"], reverse=True)
-        return levels[:15]
-    
-    def _find_support_levels(
-        self,
-        lows: np.ndarray,
-        df: pd.DataFrame,
-        tolerance: float,
-    ) -> List[Dict[str, Any]]:
-        """Находит уровни поддержки."""
-        levels = []
-        price_groups = defaultdict(list)
+                price_groups[value].append(i)
 
-        for i, low in enumerate(lows):
-            for price in price_groups.keys():
-                if abs(low - price) / price <= tolerance:
-                    price_groups[price].append(i)
-                    break
-            else:
-                price_groups[low].append(i)
-        
-        for price, indices in price_groups.items():
-            if len(indices) >= self.min_touches:
-                touches = len(indices)
-                strength = min(touches / 5.0, 1.0)
-                
-                levels.append({
-                    "price": float(price),
-                    "strength": strength,
-                    "touches": touches
-                })
-        
-        levels.sort(key=lambda x: x["strength"], reverse=True)
-        return levels[:15]
-    
+        levels = [
+            {
+                "price": float(price),
+                "strength": min(len(indices) / 5.0, 1.0),
+                "touches": len(indices),
+            }
+            for price, indices in price_groups.items()
+            if len(indices) >= self.min_touches
+        ]
+
+        below = sorted(
+            (lv for lv in levels if lv["price"] < current_price),
+            key=lambda x: x["price"], reverse=True,
+        )[: self._MAX_LEVELS_PER_SIDE]
+        above = sorted(
+            (lv for lv in levels if lv["price"] >= current_price),
+            key=lambda x: x["price"],
+        )[: self._MAX_LEVELS_PER_SIDE]
+
+        kept = below + above
+        kept.sort(key=lambda x: x["touches"], reverse=True)
+        return kept
+
     def check_breakout(
         self,
         df: pd.DataFrame,

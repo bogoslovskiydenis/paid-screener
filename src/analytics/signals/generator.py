@@ -51,18 +51,24 @@ class SignalGenerator:
         self,
         asset: str,
         timeframe: str,
-        df: pd.DataFrame
+        df: pd.DataFrame,
+        htf_levels: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Генерирует торговый сигнал на основе анализа."""
-        return self.analyze(asset, timeframe, df)["signal"]
+        return self.analyze(asset, timeframe, df, htf_levels=htf_levels)["signal"]
 
     def analyze(
         self,
         asset: str,
         timeframe: str,
         df: pd.DataFrame,
+        htf_levels: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Запускает все индикаторы один раз, возвращает сигнал + данные всех индикаторов."""
+        """Запускает все индикаторы один раз, возвращает сигнал + данные всех индикаторов.
+
+        htf_levels — уровни старших таймфреймов ({"price", "strength"}); режим
+        отскока использует их как опору, если на своём ТФ уровня под ценой нет.
+        """
         _empty: Dict[str, Any] = {
             "signal": None,
             "rsi": {},
@@ -135,6 +141,7 @@ class SignalGenerator:
                 timeframe=timeframe,
                 fibonacci=fibonacci,
                 liquidity_grab=liquidity_grab,
+                htf_levels=htf_levels,
             )
 
         # Растущий рынок: основной скорер рубит BUY по RSI>70 (вершина).
@@ -1214,6 +1221,7 @@ class SignalGenerator:
         timeframe: str,
         fibonacci: Optional[Dict[str, Any]] = None,
         liquidity_grab: Optional[Dict[str, Any]] = None,
+        htf_levels: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Контрарианский сигнал OVERSOLD_BOUNCE.
 
@@ -1247,6 +1255,19 @@ class SignalGenerator:
                 continue
             if (current_price - sup["price"]) / current_price <= 0.02:
                 near_support = sup
+                break
+
+        # На своём ТФ уровня нет (цена на минимумах окна) — берём опору со
+        # старших ТФ (кейс ETH 1d 2026-12-05: RSI 14.5 и дивергенция на дневке,
+        # а уровень 1236 виден только на 3d/1M).
+        htf_level_used = False
+        if near_support is None:
+            for sup in sorted(htf_levels or [], key=lambda x: x["price"], reverse=True):
+                if sup["price"] >= current_price:
+                    continue
+                if (current_price - sup["price"]) / current_price <= 0.02:
+                    near_support = sup
+                    htf_level_used = True
                 break
 
         if near_support is None:
@@ -1318,7 +1339,7 @@ class SignalGenerator:
             ", ".join(confirmators),
         )
 
-        return self._create_bounce_signal(
+        signal = self._create_bounce_signal(
             df=df,
             current_price=current_price,
             confidence=conf,
@@ -1332,6 +1353,12 @@ class SignalGenerator:
             macd_analysis=macd_analysis,
             timeframe=timeframe,
         )
+        if signal and htf_level_used:
+            signal["htf_level_used"] = True
+            signal["bounce_confirmators"].append(
+                f"Опора — уровень старшего ТФ {near_support['price']:.4f}"
+            )
+        return signal
 
     def _create_bounce_signal(
         self,
