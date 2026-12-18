@@ -122,6 +122,12 @@
   .chart-keys i.heat { width: 22px; height: 8px; border: none; border-radius: 0 2px 2px 0; background: rgb(var(--heat)); }
   label.chk { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
   label.chk input { height: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+  .chart-keys i.sig { width: 0; height: 0; border: 5px solid transparent; border-top: none; border-bottom: 8px solid var(--buy); }
+  .chart-keys i.cpat { width: 8px; height: 8px; border: none; border-radius: 50%; background: var(--text-secondary); }
+  .chart-keys i.fig { border-top: 2px solid var(--accent); transform: rotate(-20deg); }
+  #marks-status { font-size: 12px; color: var(--text-secondary); }
+  #marks-status button { height: auto; padding: 0; border: none; background: none; color: var(--accent); font-size: 12px; }
+  #marks-status button:hover { text-decoration: underline; }
   #chart { height: 440px; }
   @media (max-width: 860px) { #chart { height: 320px; } }
   .legend { margin-top: 14px; font-size: 12px; color: var(--text-secondary); }
@@ -160,6 +166,9 @@
       <div class="chart-keys">
         <label class="chk" title="Столбики слева: сколько ликвидаций сейчас стоит на каждой цене. Подписаны самые крупные скопления"><input type="checkbox" id="liq" checked><i class="heat"></i>ликвидации сейчас</label>
         <label class="chk" title="Фон под свечами: как зоны ликвидаций менялись во времени"><input type="checkbox" id="liq-map">история зон</label>
+        <label class="chk" title="Стрелки — сигналы скринера всех таймфреймов по этой монете, квадраты — закрытие сигнала трекером. У открытых сигналов линии входа, стопа и целей"><input type="checkbox" id="m-signals" checked><i class="sig"></i>сигналы</label>
+        <label class="chk" title="Свечные паттерны, как их видит скринер: молот, поглощение, звёзды; точка без подписи — доджи"><input type="checkbox" id="m-candles" checked><i class="cpat"></i>свечные паттерны</label>
+        <label class="chk" title="Фигуры, которые находит скринер: голова и плечи, двойная вершина/дно, треугольник, клин, флаг, вымпел, прямоугольник"><input type="checkbox" id="m-shapes" checked><i class="fig"></i>фигуры</label>
         <span><i class="res"></i>сопротивление</span>
         <span><i class="sup"></i>поддержка</span>
         <span><i class="shelf"></i>с полкой в стакане</span>
@@ -167,6 +176,7 @@
       </div>
     </div>
     <div id="chart"></div>
+    <div id="marks-status"></div>
     <div class="muted" id="liq-status" style="font-size:12px"></div>
   </section>
 
@@ -197,6 +207,8 @@
     <p id="coverage"></p>
     <p>Плотность — ценовая корзина стакана, в которой заявок в 3+ раза больше, чем в типичной (медианной) корзине своей стороны. Цена полки — самая крупная заявка внутри корзины.</p>
     <p>На графике — последние 500 свечей выбранного таймфрейма и уровни из таблиц: сопротивления выше цены, поддержки ниже; в подписи линии — число касаний. Сплошная толстая линия — уровень, рядом с которым сейчас стоит плотность в стакане.</p>
+    <p>Сигналы на графике — из базы скринера, по этой монете со всех таймфреймов (таймфрейм сигнала в подписи): стрелка вверх — BUY, вниз — SELL, квадрат — трекер закрыл сигнал (зелёный — в плюс, красный — в минус; это момент, когда трекер зафиксировал закрытие, а не касание цены). У открытых сигналов от свечи входа тянутся линии: вход, стоп и до трёх целей. Подробности — в строке над графиком при наведении на свечу.</p>
+    <p>Паттерны — те же, что считает скринер, ничего не дорисовано: свечные отмечены точкой у свечи (зелёная — бычий, красная — медвежий, серая — доджи), название появляется при приближении графика и в строке над графиком при наведении, фигуры — линиями с названием; пунктир — линия шеи и цель. Фигуры за пределами экрана перечислены под графиком — нажми на название, чтобы перейти к ней.</p>
     <p>Столбики слева на графике — ликвидации, которые стоят сейчас: чем длиннее столбик, тем больше объём на этой цене; ниже цены ликвидируются лонги, выше — шорты. Подписаны самые крупные зоны: цена (или диапазон цен, если на текущем масштабе соседние столбики сливаются) и суммарный объём. Данные есть только за ~21 день, поэтому смотреть ликвидации лучше на 1h и 4h. «История зон» включает фон, показывающий, как зоны менялись во времени.</p>
     <p id="liq-note">Карта ликвидаций — это оценка, а не данные биржи: Binance не раскрывает цены ликвидации чужих позиций. Считаем так: когда открытый интерес фьючерса растёт, значит, по текущей цене открылись новые позиции; для плеч 5×/10×/20×/50× ставим цены их ликвидации (лонги ниже, шорты выше). Когда цена доходит до зоны — она гаснет; когда открытый интерес падает — все зоны бледнеют. Учитываются позиции, открытые за последние ~21 день.</p>
     <p>Уровни с графика — те же поддержки/сопротивления, что считает скринер по свечам. «Полка в стакане» — рядом с уровнем сейчас стоит плотность; «вне стакана» — уровень дальше, чем отдаёт Binance.</p>
@@ -494,6 +506,219 @@ async function loadLiq(asset, tf) {
   }
 }
 
+// ---------- Разметка: сигналы, свечные паттерны, фигуры ----------
+const marks = { data: null, key: "", show: { signals: true, candles: true, shapes: true }, info: new Map(), redraw: null, named: false };
+// Названия свечных паттернов подписываем только на крупном масштабе: на мелком
+// подписи соседних свечей налезают друг на друга и на сигналы — остаются точки
+const CANDLE_TEXT_MIN_SPACING = 14;
+const LEVEL_TAG_WIDTH = 60;      // место под подписи уровней («R ×12») у правого края
+const CANDLE_PATTERNS = {
+  "Hammer": ["Молот", "молот"],
+  "Bullish Engulfing": ["Бычье поглощение", "поглощение"],
+  "Bearish Engulfing": ["Медвежье поглощение", "поглощение"],
+  "Morning Star": ["Утренняя звезда", "утр. звезда"],
+  "Evening Star": ["Вечерняя звезда", "веч. звезда"],
+  "Shooting Star": ["Падающая звезда", "пад. звезда"],
+  "Doji": ["Доджи", ""],
+};
+const SHAPE_NAMES = {
+  HEAD_AND_SHOULDERS: "Голова и плечи", INVERSE_HEAD_AND_SHOULDERS: "Перевёрнутая голова и плечи",
+  DOUBLE_TOP: "Двойная вершина", DOUBLE_BOTTOM: "Двойное дно",
+  SYMMETRIC_TRIANGLE: "Симметричный треугольник", ASCENDING_TRIANGLE: "Восходящий треугольник",
+  DESCENDING_TRIANGLE: "Нисходящий треугольник", RISING_WEDGE: "Восходящий клин", FALLING_WEDGE: "Нисходящий клин",
+  FLAG: "Флаг", PENNANT: "Вымпел", RECTANGLE: "Прямоугольник",
+};
+const DIRECTION_NAMES = { BULLISH: "бычья", BEARISH: "медвежья", NEUTRAL: "нейтральная", MIXED: "детекторы расходятся" };
+const shapeName = (s) => s.types.map((t) => SHAPE_NAMES[t] || t).join(" / ");
+const dirColor = (d) => cssVar(d === "BULLISH" ? "--buy" : d === "BEARISH" ? "--sell" : "--accent");
+const fmtWhen = (sec) => new Date(sec * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+function setMarks(data, key) {
+  const sh = (t) => t + chart.shift;
+  const p = data.patterns || {}, g = data.signals || {};
+  marks.key = key;
+  marks.bars = data.candles.length;
+  marks.error = [p.error && "паттерны не размечены: " + p.error, g.error && "сигналы недоступны: " + g.error].filter(Boolean).join("; ");
+  marks.data = {
+    candles: (p.candles || []).map((c) => ({ ...c, time: sh(c.time) })),
+    shapes: (p.shapes || []).map((s) => ({ ...s, lines: s.lines.map((l) => ({ ...l, pts: l.pts.map(([t, v]) => [sh(t), v]) })) })),
+    entries: (g.entries || []).map((e) => ({ ...e, time: sh(e.time) })),
+    exits: (g.exits || []).map((e) => ({ ...e, time: sh(e.time) })),
+    open: (g.open || []).filter((o) => o.time !== null).map((o) => ({ ...o, time: sh(o.time) })),
+  };
+  applyMarks();
+}
+function applyMarks() {
+  const d = marks.data;
+  if (!d || !chart.series) return;
+  const buy = cssVar("--buy"), sell = cssVar("--sell"), mute = cssVar("--text-secondary");
+  const out = [];
+  marks.info = new Map();
+  const note = (time, text) => marks.info.set(time, [...(marks.info.get(time) || []), text]);
+  if (marks.show.candles) {
+    for (const c of d.candles) {
+      const [full, short] = CANDLE_PATTERNS[c.pattern] || [c.pattern, c.pattern];
+      const bull = c.direction === "BULLISH", bear = c.direction === "BEARISH";
+      out.push({
+        time: c.time, shape: "circle", size: 0.4, text: (marks.named && short) || undefined,
+        position: bull ? "belowBar" : "aboveBar", color: bull ? buy : bear ? sell : mute,
+      });
+      note(c.time, "паттерн: " + full);
+    }
+  }
+  if (marks.show.signals) {
+    for (const e of d.entries) {
+      const isBuy = e.type === "BUY";
+      out.push({
+        time: e.time, shape: isBuy ? "arrowUp" : "arrowDown", size: 2,
+        position: isBuy ? "belowBar" : "aboveBar", color: isBuy ? buy : sell, text: `${e.type} ${e.tf}`,
+      });
+      const parts = [`${e.type} ${e.tf} от ${fmtWhen(e.at)}`];
+      if (e.entry !== null) parts.push("вход " + fmtPrice(e.entry));
+      if (e.stop !== null) parts.push("стоп " + fmtPrice(e.stop));
+      if (e.confidence !== null) parts.push("уверенность " + Math.round(e.confidence * 100) + "%");
+      parts.push(!e.tracked ? "исход не отслеживался" : e.status ? "закрыт: " + e.status : "открыт");
+      note(e.time, parts.join(", "));
+    }
+    for (const x of d.exits) {
+      const win = x.pnl_usd !== null ? x.pnl_usd >= 0 : x.status.startsWith("TP");
+      out.push({
+        time: x.time, shape: "square", size: 1, color: win ? buy : sell,
+        position: x.type === "BUY" ? "aboveBar" : "belowBar", text: `${x.status} ${x.tf}`,
+      });
+      const parts = [`закрытие ${x.type} ${x.tf}: ${x.status}`];
+      if (x.exit !== null) parts.push("по " + fmtPrice(x.exit));
+      if (x.pnl_usd !== null) parts.push(`${x.pnl_usd >= 0 ? "+" : "−"}$${Math.abs(x.pnl_usd).toFixed(2)}`);
+      if (x.pnl_rr !== null) parts.push(`${x.pnl_rr >= 0 ? "+" : "−"}${Math.abs(x.pnl_rr).toFixed(2)}R`);
+      note(x.time, parts.join(", "));
+    }
+  }
+  const order = { square: 0, arrowUp: 1, arrowDown: 1, circle: 2 };
+  out.sort((a, b) => a.time - b.time || order[a.shape] - order[b.shape]);
+  chart.series.setMarkers(out);
+  renderMarksStatus();
+  if (marks.redraw) marks.redraw();
+}
+function renderMarksStatus() {
+  const box = $("marks-status"), d = marks.data;
+  box.replaceChildren();
+  if (marks.error) box.appendChild(el("div", "", marks.error));
+  if (!d || !marks.show.shapes) return;
+  if (!d.shapes.length) { box.appendChild(el("div", "", "Фигур скринер сейчас не видит")); return; }
+  const row = box.appendChild(el("div", "", "Фигуры: "));
+  d.shapes.forEach((s, i) => {
+    if (i) row.appendChild(document.createTextNode(" · "));
+    const b = row.appendChild(el("button", "", shapeName(s)));
+    b.type = "button";
+    b.addEventListener("click", () => {
+      const end = marks.bars - 1 - s.bars_ago, pad = Math.max(30, s.width);
+      chart.api.timeScale().setVisibleLogicalRange({ from: end - s.width - pad, to: end + s.width + pad });
+    });
+    const bits = [DIRECTION_NAMES[s.direction] || s.direction, s.bars_ago ? `${s.bars_ago} св. назад` : "сейчас"];
+    if (s.neckline !== null) bits.push("шея " + fmtPrice(s.neckline));
+    if (s.target !== null) bits.push("цель " + fmtPrice(s.target));
+    row.appendChild(document.createTextNode(` (${bits.join(", ")})`));
+  });
+}
+// Что рисовать поверх свечей: фигуры и линии открытых сигналов, в координатах экрана
+function marksGeometry(width) {
+  const d = marks.data;
+  if (!d || marks.key !== chart.key) return null;
+  const ts = chart.api.timeScale();
+  const xy = ([t, v]) => {
+    const x = ts.timeToCoordinate(t), y = chart.series.priceToCoordinate(v);
+    return x === null || y === null ? null : [x, y];
+  };
+  const lines = [], labels = [];
+  if (marks.show.shapes) {
+    for (const s of d.shapes) {
+      const color = dirColor(s.direction);
+      let left = Infinity, top = Infinity;
+      for (const l of s.lines) {
+        const pts = l.pts.map(xy);
+        if (pts.includes(null)) continue;
+        const guide = l.role === "neckline" || l.role === "target";
+        lines.push({ pts, color, dash: l.dash, width: guide ? 1 : 2 });
+        if (guide) {
+          const [x, y] = pts[pts.length - 1];
+          const text = l.role === "target" ? "цель " + fmtPrice(l.pts[0][1]) : "шея";
+          labels.push({ x: x + 4, y, text, color, align: "left" });
+        } else {
+          for (const [x, y] of pts) { left = Math.min(left, x); top = Math.min(top, y); }
+        }
+      }
+      if (left < Infinity) labels.push({ x: left, y: top - 12, text: shapeName(s), color, align: "left", bold: true });
+    }
+  }
+  if (marks.show.signals) {
+    const ink = cssVar("--text-primary"), buy = cssVar("--buy"), sell = cssVar("--sell");
+    for (const o of d.open) {
+      const x0 = Math.max(0, ts.timeToCoordinate(o.time) ?? 0);
+      const rows = [];
+      if (o.entry !== null) rows.push([o.entry, ink, false, `${o.type} ${o.tf} · вход ${fmtPrice(o.entry)}`]);
+      if (o.stop_now !== null) rows.push([o.stop_now, sell, true, `стоп ${o.tf} ${fmtPrice(o.stop_now)}`]);
+      o.tps.forEach((tp, i) => rows.push([tp, buy, true, `TP${i + 1} ${o.tf} ${fmtPrice(tp)}`]));
+      for (const [price, color, dash, text] of rows) {
+        const y = chart.series.priceToCoordinate(price);
+        if (y === null) continue;
+        lines.push({ pts: [[x0, y], [width, y]], color, dash, width: 1 });
+        labels.push({ x: width - LEVEL_TAG_WIDTH, y: y - 8, text, color, align: "right" });
+      }
+    }
+  }
+  return { lines, labels };
+}
+const marksLines = {
+  draw(target) {
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const g = marksGeometry(mediaSize.width);
+      if (!g) return;
+      ctx.lineJoin = "round";
+      for (const l of g.lines) {
+        ctx.beginPath();
+        ctx.setLineDash(l.dash ? [5, 4] : []);
+        ctx.lineWidth = l.width;
+        ctx.strokeStyle = l.color;
+        l.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    });
+  },
+};
+const marksLabels = {
+  draw(target) {
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      const g = marksGeometry(mediaSize.width);
+      if (!g) return;
+      const family = getComputedStyle(document.body).fontFamily, bg = cssVar("--surface-1");
+      ctx.textBaseline = "middle";
+      for (const l of g.labels) {
+        ctx.font = `${l.bold ? 600 : 500} 11px ${family}`;
+        const w = ctx.measureText(l.text).width;
+        const x = l.align === "right" ? l.x - w : l.x;
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = bg;
+        ctx.fillRect(x - 3, l.y - 8, w + 6, 16);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = l.color;
+        ctx.fillText(l.text, x, l.y);
+      }
+    });
+  },
+};
+const marksPrimitive = {
+  attached(p) { marks.redraw = p.requestUpdate; },
+  detached() { marks.redraw = null; },
+  updateAllViews() {},
+  paneViews() {
+    return [
+      { zOrder: () => "normal", renderer: () => marksLines },
+      { zOrder: () => "top", renderer: () => marksLabels },
+    ];
+  },
+};
+
 function initChart() {
   if (chart.api || !window.LightweightCharts) return;
   const LC = window.LightweightCharts;
@@ -506,10 +731,15 @@ function initChart() {
   chart.series = chart.api.addCandlestickSeries({ ...candleTheme(), priceLineColor: cssVar("--text-secondary") });
   heatPalette();
   chart.series.attachPrimitive(heatPrimitive);
+  chart.series.attachPrimitive(marksPrimitive);
+  chart.api.timeScale().subscribeVisibleLogicalRangeChange(() => {
+    const named = chart.api.timeScale().options().barSpacing >= CANDLE_TEXT_MIN_SPACING;
+    if (named !== marks.named) { marks.named = named; applyMarks(); }
+  });
   chart.api.subscribeCrosshairMove((p) => {
     const bar = p && p.seriesData ? p.seriesData.get(chart.series) : null;
     const hit = bar && p.point ? liqAt(p.time, chart.series.coordinateToPrice(p.point.y)) : null;
-    showOhlc(bar || chart.last, hit);
+    showOhlc(bar || chart.last, hit, bar ? marks.info.get(p.time) : null);
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     chart.api.applyOptions(chartTheme());
@@ -517,11 +747,13 @@ function initChart() {
     if (chart.levels) drawLevels(chart.levels);
     heatPalette();
     if (liq.redraw) liq.redraw();
+    applyMarks();
   });
 }
-function showOhlc(bar, hit) {
+function showOhlc(bar, hit, notes) {
   if (!bar) { $("ohlc").textContent = ""; return; }
-  const tail = hit ? ` · ликвидации на этой цене${hit.now ? " сейчас" : ""} ≈ ${fmtSize(hit.usd, "USDT")}` : "";
+  let tail = hit ? ` · ликвидации на этой цене${hit.now ? " сейчас" : ""} ≈ ${fmtSize(hit.usd, "USDT")}` : "";
+  if (notes) tail += " · " + notes.join(" · ");
   const ch = bar.open ? ((bar.close - bar.open) / bar.open) * 100 : 0;
   $("ohlc").textContent = `О ${fmtPrice(bar.open)} · В ${fmtPrice(bar.high)} · Н ${fmtPrice(bar.low)} · З ${fmtPrice(bar.close)} · ${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(2)}%${tail}`;
 }
@@ -549,6 +781,7 @@ async function loadChart(asset, tf) {
     chart.last = bars[bars.length - 1];
     chart.key = key;
     chart.ts = data.chart_ts;
+    setMarks(data, key);
     if (newKey) {
       // Последние ~150 свечей: на всех 500 уровни у цены сливаются
       chart.api.timeScale().setVisibleLogicalRange({ from: bars.length - 150, to: bars.length + 5 });
@@ -691,6 +924,9 @@ async function init() {
     else if (liq.redraw) liq.redraw();
     if (!wanted) $("liq-status").textContent = "";
   };
+  for (const name of ["signals", "candles", "shapes"]) {
+    $("m-" + name).addEventListener("change", (e) => { marks.show[name] = e.target.checked; applyMarks(); });
+  }
   $("liq").addEventListener("change", toggleLiq);
   $("liq-map").addEventListener("change", toggleLiq);
   $("pause").addEventListener("click", () => {

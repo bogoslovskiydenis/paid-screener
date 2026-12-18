@@ -15,6 +15,8 @@
   * свечной график с этими уровнями (линии сопротивлений и поддержек);
   * страницу /results — результаты paper-теста, бэктестов и исследования
     стратегий (см. results_web.py);
+  * на том же графике — сигналы скринера из его БД (вход, выход, линии
+    открытых сигналов), свечные паттерны и фигуры (см. chart_marks.py);
   * тепловую карту ликвидаций на графике — оценка по росту открытого
     интереса фьючерсов Binance (см. build_liq_heatmap), не биржевые данные.
 """
@@ -34,11 +36,15 @@ os.environ.setdefault("SCREENER_LOG_FILE", "logs/shelves_web.log")
 import pandas as pd  # noqa: E402
 from aiohttp import web  # noqa: E402
 
+import chart_marks  # noqa: E402
 import results_web  # noqa: E402
 
+from src.analytics.candlestick.patterns import CandlestickPatternAnalyzer  # noqa: E402
 from src.analytics.levels.support_resistance import SupportResistanceAnalyzer  # noqa: E402
 from src.analytics.liquidation_analyzer import LiquidationAnalyzer, build_liq_heatmap  # noqa: E402
 from src.analytics.orderbook_shelves import book_size_near, find_shelves  # noqa: E402
+from src.analytics.patterns.chart_patterns import ChartPatternDetector  # noqa: E402
+from src.analytics.patterns.head_shoulders import HeadShouldersPattern  # noqa: E402
 from src.parsers.exchange_manager import ExchangeManager  # noqa: E402
 from src.utils.config import get_analysis_config, get_assets, load_config  # noqa: E402
 from src.utils.logger import setup_logger  # noqa: E402
@@ -61,8 +67,9 @@ LEVELS_TTL_SEC = 300
 
 _executor = ThreadPoolExecutor(max_workers=1)  # ccxt-клиент не потокобезопасен
 _book_cache: Dict[str, Tuple[float, Dict]] = {}
-# (время расчёта, уровни, свечи) — уровни и график всегда из одних и тех же свечей
-_chart_cache: Dict[Tuple[str, str], Tuple[float, Dict, List[Dict]]] = {}
+# (время расчёта, уровни, свечи, паттерны) — всё из одних и тех же свечей
+ChartEntry = Tuple[float, Dict, List[Dict], Dict]
+_chart_cache: Dict[Tuple[str, str], ChartEntry] = {}
 
 
 def _quote(asset: str) -> str:
@@ -82,6 +89,19 @@ def _fetch_book(manager: ExchangeManager, asset: str) -> Dict:
     return book
 
 
+def _chart_payload(app: web.Application, asset: str, tf: str) -> Dict[str, Any]:
+    chart_ts, _, candles, patterns = _fetch_chart(app, asset, tf)
+    # Сигналы читаем из БД скринера при каждом запросе: файл локальный, а
+    # трекер может закрыть сигнал в любой момент
+    signals = chart_marks.signal_marks(
+        results_web._live_db_path(), asset, [c["time"] for c in candles],
+    )
+    return {
+        "asset": asset, "tf": tf, "chart_ts": chart_ts, "candles": candles,
+        "patterns": patterns, "signals": signals,
+    }
+
+
 def _candles(df: pd.DataFrame) -> List[Dict[str, float]]:
     """Свечи для графика: время — unix-секунды UTC открытия свечи."""
     secs = (df["timestamp"] - pd.Timestamp(0)) // pd.Timedelta(seconds=1)
@@ -91,15 +111,20 @@ def _candles(df: pd.DataFrame) -> List[Dict[str, float]]:
     ]
 
 
-def _fetch_chart(
-    manager: ExchangeManager, analyzer: SupportResistanceAnalyzer, asset: str, tf: str,
-) -> Tuple[float, Dict, List[Dict]]:
+def _fetch_chart(app: web.Application, asset: str, tf: str) -> ChartEntry:
     key = (asset, tf)
     hit = _chart_cache.get(key)
     if hit and time.time() - hit[0] < LEVELS_TTL_SEC:
         return hit
-    df = manager.get_ohlcv(asset, tf, limit=500)
-    entry = (time.time(), analyzer.find_levels(df), _candles(df))
+    df = app["manager"].get_ohlcv(asset, tf, limit=500)
+    try:
+        patterns = chart_marks.pattern_marks(
+            df, app["candle_analyzer"], app["chart_detector"], app["hs_detector"],
+        )
+    except Exception as exc:  # паттерны — дополнение, график показываем и без них
+        logger.warning("Не удалось разметить паттерны %s/%s: %s", asset, tf, exc, exc_info=True)
+        patterns = {"candles": [], "shapes": [], "error": str(exc)}
+    entry = (time.time(), app["levels_analyzer"].find_levels(df), _candles(df), patterns)
     _chart_cache[key] = entry
     return entry
 
@@ -127,7 +152,7 @@ def _fetch_liq(app: web.Application, asset: str, tf: str) -> Dict[str, Any]:
     if hit and time.time() - hit[0] < LEVELS_TTL_SEC:
         return hit[1]
     manager: ExchangeManager = app["manager"]
-    chart_ts, _, candles = _fetch_chart(manager, app["levels_analyzer"], asset, tf)
+    chart_ts, _, candles, _ = _fetch_chart(app, asset, tf)
 
     symbol = _futures_symbol(asset)
     oi = app["liq_analyzer"].fetch_oi_history(symbol, period=LIQ_PERIOD, limit=LIQ_LIMIT)
@@ -210,7 +235,7 @@ def _build_payload(app: web.Application, asset: str, tf: str, range_pct: float) 
     levels_error = None
     chart_ts = None
     try:
-        chart_ts, levels, _ = _fetch_chart(manager, app["levels_analyzer"], asset, tf)
+        chart_ts, levels, _, _ = _fetch_chart(app, asset, tf)
     except Exception as exc:  # уровни — дополнение, стакан показываем и без них
         logger.warning("Не удалось посчитать уровни %s/%s: %s", asset, tf, exc)
         levels = {"support_levels": [], "resistance_levels": []}
@@ -277,13 +302,11 @@ async def handle_chart(request: web.Request) -> web.Response:
         return bad
     loop = asyncio.get_running_loop()
     try:
-        chart_ts, _, candles = await loop.run_in_executor(
-            _executor, _fetch_chart, app["manager"], app["levels_analyzer"], asset, tf,
-        )
+        payload = await loop.run_in_executor(_executor, _chart_payload, app, asset, tf)
     except Exception as exc:
         logger.error("Ошибка /api/chart %s/%s: %s", asset, tf, exc, exc_info=True)
         return web.json_response({"error": str(exc)}, status=502)
-    return web.json_response({"asset": asset, "tf": tf, "chart_ts": chart_ts, "candles": candles})
+    return web.json_response(payload)
 
 
 async def handle_liq(request: web.Request) -> web.Response:
@@ -332,6 +355,14 @@ def build_app() -> web.Application:
     app["manager"] = manager
     app["levels_analyzer"] = SupportResistanceAnalyzer(
         min_touches=acfg.min_touches, price_tolerance=acfg.price_tolerance,
+    )
+    # Те же детекторы и с теми же параметрами, что у скринера (см. build_components)
+    app["candle_analyzer"] = CandlestickPatternAnalyzer()
+    app["chart_detector"] = ChartPatternDetector(
+        min_pattern_length=acfg.min_pattern_length, price_tolerance=acfg.price_tolerance,
+    )
+    app["hs_detector"] = HeadShouldersPattern(
+        min_pattern_length=acfg.min_pattern_length, symmetry_tolerance=acfg.symmetry_tolerance,
     )
     app["liq_analyzer"] = LiquidationAnalyzer()
     app["state"] = {"assets": set(get_assets(config))}

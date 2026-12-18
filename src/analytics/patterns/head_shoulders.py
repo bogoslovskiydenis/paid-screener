@@ -92,6 +92,12 @@ class HeadShouldersPattern:
                     "pattern_direction": "BEARISH",
                     "neckline": float(neckline),
                     "head_price": float(head),
+                    # Позиции и цены вершин — чтобы паттерн можно было нарисовать на графике
+                    "left_shoulder_idx": int(left_shoulder_idx),
+                    "head_idx": int(head_idx),
+                    "right_shoulder_idx": int(right_shoulder_idx),
+                    "left_shoulder_price": float(left_shoulder),
+                    "right_shoulder_price": float(right_shoulder),
                     "target_price": float(target),
                     "completion_percentage": completion,
                     "volume_confirmation": volume_confirmation
@@ -145,6 +151,12 @@ class HeadShouldersPattern:
                     "pattern_direction": "BULLISH",
                     "neckline": float(neckline),
                     "head_price": float(head),
+                    # Позиции и цены вершин — чтобы паттерн можно было нарисовать на графике
+                    "left_shoulder_idx": int(left_shoulder_idx),
+                    "head_idx": int(head_idx),
+                    "right_shoulder_idx": int(right_shoulder_idx),
+                    "left_shoulder_price": float(left_shoulder),
+                    "right_shoulder_price": float(right_shoulder),
                     "target_price": float(target),
                     "completion_percentage": completion,
                     "volume_confirmation": volume_confirmation
