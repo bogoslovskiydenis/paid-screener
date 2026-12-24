@@ -5,6 +5,8 @@ from pathlib import Path
 
 # Тесты не должны писать в боевой logs/screener.log
 os.environ["SCREENER_LOG_FILE"] = ""
+# Модули с Telegram не импортируются без токена; настоящий тестам не нужен
+os.environ["TELEGRAM_BOT_TOKEN"] = "test"
 
 # Добавляем src в sys.path чтобы работали импорты
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))

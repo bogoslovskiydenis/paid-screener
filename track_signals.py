@@ -174,6 +174,43 @@ def check_hit(
     return None, None
 
 
+# Состояние прохода по свечам. Сбрасывается у сигналов, которые вёл старый
+# трекер (без метки last_candle): их best_price/tp1_filled могли быть получены
+# повторным проходом старых свечей.
+_REPLAY_STATE_KEYS = (
+    "best_price", "trailed_sl", "tp1_filled", "tp1_price",
+    "tp_index", "tp_extensions", "realized_pnl_usd",
+)
+
+
+def unseen_range(
+    signal: Dict[str, Any], ts: datetime, added_dt: datetime, high: float, low: float, close: float,
+) -> Optional[Tuple[float, float]]:
+    """Хай/лоу свечи, случившиеся ПОСЛЕ прошлой проверки (и после входа).
+
+    None — свеча уже полностью обработана. Свеча, которая при прошлой проверке
+    была незакрытой, помнит свои хай/лоу: новый экстремум дальше прежнего точно
+    произошёл позже; если экстремум не обновился — берём только close, потому что
+    старый экстремум относится к уже проверенному времени.
+    """
+    seen = signal.get("last_candle")
+    if seen:
+        seen_ts = datetime.fromisoformat(seen["ts"])
+        if ts < seen_ts:
+            return None
+        if ts == seen_ts:
+            if (high, low, close) == (seen["high"], seen["low"], seen["close"]):
+                return None  # с прошлой проверки ничего не изменилось
+            return (
+                high if high > float(seen["high"]) else close,
+                low if low < float(seen["low"]) else close,
+            )
+    if ts < added_dt:
+        # Свеча входа: её хай/лоу могли быть до создания сигнала
+        return close, close
+    return high, low
+
+
 # ---------------------------------------------------------------------------
 # Исходы сигналов накопления (feedback loop для AccumulationDetector)
 # ---------------------------------------------------------------------------
@@ -524,6 +561,10 @@ def track_signals(interval_seconds: int = 86400) -> None:
 
                 side = signal_type.upper()
 
+                if "last_candle" not in signal:
+                    for key in _REPLAY_STATE_KEYS:
+                        signal.pop(key, None)
+
                 if "best_price" not in signal:
                     signal["best_price"] = entry_price
 
@@ -533,7 +574,12 @@ def track_signals(interval_seconds: int = 86400) -> None:
 
                 fetch_tf = "1h" if timeframe == "manual" else timeframe
                 # минимум 60 свечей — нужны для EMA9/21 при решении двигать TP
-                limit = max(_candles_needed(fetch_tf, interval_seconds), 60)
+                # плюс все свечи с момента входа / прошлой проверки
+                added_dt = _parse_added_at(signal)
+                tf_sec = _TF_SECONDS.get(fetch_tf, 86400)
+                age_sec = max(0.0, (datetime.utcnow() - added_dt).total_seconds())
+                limit = max(_candles_needed(fetch_tf, interval_seconds), 60, int(age_sec / tf_sec) + 30)
+                limit = min(limit, 1000)
                 try:
                     df = exchange_manager.get_ohlcv(asset, fetch_tf, limit=limit)
                 except Exception as exc:
@@ -547,9 +593,6 @@ def track_signals(interval_seconds: int = 86400) -> None:
                     continue
 
                 time.sleep(0.4)
-
-                added_dt = _parse_added_at(signal)
-                tf_sec = _TF_SECONDS.get(fetch_tf, 86400)
 
                 # Для решения «двигать ли цель»: EMA9/21 по всей загруженной истории
                 closes_series = df["close"].astype(float)
@@ -566,12 +609,25 @@ def track_signals(interval_seconds: int = 86400) -> None:
                     if ts_dt is not None:
                         if ts_dt + timedelta(seconds=tf_sec) <= added_dt:
                             continue
-                        if ts_dt < added_dt:
-                            price_high = price_low = float(candle["close"])
-                        else:
-                            price_high = float(candle["high"])
-                            price_low = float(candle["low"])
+                        candle_high, candle_low = float(candle["high"]), float(candle["low"])
+                        unseen = unseen_range(
+                            signal, ts_dt, added_dt, candle_high, candle_low, float(candle["close"])
+                        )
+                        if unseen is None:
+                            continue
+                        price_high, price_low = unseen
+                        # Открытие свечи входа и уже виденной свечи — в прошлом,
+                        # выйти по нему нельзя
+                        seen = signal.get("last_candle")
+                        open_is_new = ts_dt >= added_dt and not (
+                            seen and seen["ts"] == ts_dt.isoformat()
+                        )
+                        signal["last_candle"] = {
+                            "ts": ts_dt.isoformat(), "high": candle_high, "low": candle_low,
+                            "close": float(candle["close"]),
+                        }
                     else:
+                        open_is_new = True
                         price_high = float(candle["high"])
                         price_low = float(candle["low"])
 
@@ -595,7 +651,7 @@ def track_signals(interval_seconds: int = 86400) -> None:
                     # следующей цели, ни отката до трейлинг-стопа. При гэпе
                     # сквозь стоп ветка не срабатывает — ниже отработает SL/TSL.
                     # row_i >= 22 — иначе False означает «мало истории», не слом.
-                    if tp1_filled and row_i >= 22 and not momentum_still_bullish(
+                    if tp1_filled and open_is_new and row_i >= 22 and not momentum_still_bullish(
                         side, row_i, closes_series, ema9_series, ema21_series
                     ):
                         open_price = float(candle.get("open", candle["close"]))

@@ -111,7 +111,8 @@ class SignalGenerator:
             current_price,
             candlestick_pattern,
             levels,
-            head_shoulders,
+            # Фигура без пробоя шеи — ещё не сигнал, её видно только на графике
+            head_shoulders if head_shoulders and head_shoulders["confirmed"] else None,
             rsi_analysis,
             breakout,
             atr_value=atr_value,
